@@ -26,9 +26,9 @@ khai_pytorch/
 └── tests/               config/ gear/ ops/ integration/ + the cross-gear guard
 ```
 
-tao-core and tao-data-services are sibling checkouts, not submodules: `TAO_CORE` (default
-`../../tao-khai`) and `TAO_DATA_SERVICES` (default `../../tao-data-services`) name them until their
-commits are pushed and pinned; a fresh clone needs both siblings.
+tao-core is this repository's `tao-core` submodule, pinned to khai/tao-khai (`TAO_CORE`, default
+`../tao-core`): run `git submodule update --init tao-core` in a fresh clone. tao-data-services is a
+sibling checkout (`TAO_DATA_SERVICES`, default `../../tao-data-services`).
 
 ```bash
 make dev      # editable khai[op] from $(TAO_CORE) plus this project (.venv)

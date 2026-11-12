@@ -1,9 +1,8 @@
 # khai-pytorch: the PyTorch part of the model gear — gear rules for the host, ops/packs for the model container.
-# tao-core and tao-data-services are sibling checkouts until their commits are pushed and pinned:
-# TAO_CORE and TAO_DATA_SERVICES name them (this folder sits one level below the repository root, so
-# the defaults are ../../tao-khai and ../../tao-data-services); the khai/ and khai_data_services/
-# folders are the `khai` and `khai-data-services` projects.
-TAO_CORE ?= ../../tao-khai
+# tao-core is this repository's tao-core submodule (khai/tao-khai, pinned): TAO_CORE names it; its khai/
+# folder is the `khai` project. tao-data-services is a sibling checkout: TAO_DATA_SERVICES names it
+# (default ../../tao-data-services); its khai_data_services/ folder is the `khai-data-services` project.
+TAO_CORE ?= ../tao-core
 TAO_DATA_SERVICES ?= ../../tao-data-services
 KHAI = $(TAO_CORE)/khai
 DATA = $(TAO_DATA_SERVICES)/khai_data_services
@@ -13,13 +12,13 @@ CONTRACT_OF = sed -n 's/^CONTRACT_VERSION = \([0-9][0-9]*\).*/\1/p'
 
 .PHONY: dev dev-ops test test-ops lint wheels image
 dev:
-	@test -d $(KHAI) || { echo 'TAO_CORE is not a checkout of tao-khai (default ../../tao-khai)'; exit 1; }
+	@test -d $(KHAI) || { echo 'TAO_CORE has no khai/ folder (default ../tao-core): run git submodule update --init tao-core'; exit 1; }
 	@test -d $(DATA) || { echo 'TAO_DATA_SERVICES is not a checkout of tao-data-services (default ../../tao-data-services)'; exit 1; }
 	uv venv --python 3.12 .venv
 	uv pip install --python .venv/bin/python -e "$(KHAI)[op]" -e ".[dev]"
 
 dev-ops:
-	@test -d $(KHAI) || { echo 'TAO_CORE is not a checkout of tao-khai (default ../../tao-khai)'; exit 1; }
+	@test -d $(KHAI) || { echo 'TAO_CORE has no khai/ folder (default ../tao-core): run git submodule update --init tao-core'; exit 1; }
 	@test -d $(DATA) || { echo 'TAO_DATA_SERVICES is not a checkout of tao-data-services (default ../../tao-data-services)'; exit 1; }
 	uv venv --python 3.12 .venv-ops
 	uv pip install --python .venv-ops/bin/python -e "$(KHAI)[op]" -e "$(DATA)[ops]" -e ".[ops]" \

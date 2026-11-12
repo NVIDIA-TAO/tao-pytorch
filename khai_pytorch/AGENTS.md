@@ -41,8 +41,8 @@ framework in `khai.harness.cv`; the operation runtime in `khai.op`.
 ## Commits and tests
 
 Title `[KHAI-<id>][<Type>] <imperative title>`, `git commit -s`, no `Co-Authored-By`; commit locally.
-`make dev` installs `khai[op]` editable from the sibling tao-khai checkout `$(TAO_CORE)` (default
-`../../tao-khai`) plus this project editable in `.venv`; `make dev-ops` builds `.venv-ops` against
+`make dev` installs `khai[op]` editable from the `tao-core` submodule `$(TAO_CORE)` (default
+`../tao-core`) plus this project editable in `.venv`; `make dev-ops` builds `.venv-ops` against
 `$(TAO_DATA_SERVICES)` (default `../../tao-data-services`) too; `make test` runs the gear/config
 suites and the cross-gear guard, `make test-ops` the ops suites in `.venv-ops`; `make lint` runs
 lint-imports; `make image` builds the container from the `dist/` wheels (needs Docker).

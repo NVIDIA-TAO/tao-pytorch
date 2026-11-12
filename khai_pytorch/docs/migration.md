@@ -27,8 +27,8 @@ The distribution is `khai-pytorch`. It is found through entry points: `khai.gear
 
 ## Notes
 
-- tao-core is not a submodule. Until `khai` is published as a package, `make dev`, `make wheels` and
-  `make image` read it from a sibling checkout (`TAO_CORE`, default `../../tao-khai`).
+- tao-core is this repository's `tao-core` submodule, pinned to khai/tao-khai. Until `khai` is published
+  as a package, `make dev`, `make wheels` and `make image` read it from there (`TAO_CORE`, default `../tao-core`).
 - The image is `khai-pytorch:dev`. It installs wheels only.
 - The op side imports `khai_data_services.ops` in a fixed list of lines (the data enhancer and hybrid
   mining). The list is pinned by `tests/test_no_cross_gear_imports.py` and the import contract; it ends
