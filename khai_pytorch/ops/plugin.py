@@ -1,0 +1,70 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+"""The model stack's plug-in: predict/evaluate/train/infer/export flows, the pack-backed methods
+(distill, quantize, measure), the pack script commands and the built-in packs under ``_model/models``."""
+
+from functools import partial
+from pathlib import Path
+
+from khai.core.cv.loading import load
+from khai.core.cv.schema.packs import INFERENCE_SCRIPT
+from khai.core.cv.vocab import ComponentId, ComponentKind, Module, Operation
+from khai.op.components.base import method_components
+from khai.op.jobs import bind
+from khai.op.plugins import Registries, StackPlugin
+
+_ROOT = Path(__file__).resolve().parent
+
+# component -> (kind, the model-gear module whose method does the work)
+PACK_BACKED = {
+    ComponentId.DEPLOYMENT_CHECKER: (ComponentKind.DEPLOYMENT_CHECKER, Module.MEASURE),
+    ComponentId.DISTILLER: (ComponentKind.DISTILLER, Module.DISTILL),
+    ComponentId.STUDENT_EVALUATOR: (ComponentKind.STUDENT_EVALUATOR, Module.MEASURE),
+    ComponentId.QUANTIZER: (ComponentKind.QUANTIZER, Module.QUANTIZE),
+}
+
+
+def _components(job):
+    """The model operation's component for the Job (``OPERATION_COMPONENTS`` bound), else ``[]``."""
+    operation = Operation(job["operation"])
+    components = load("khai_pytorch.ops.operations:OPERATION_COMPONENTS")
+    return [components[operation](bind(job))] if operation in components else []
+
+
+def _commands(tables: Registries):
+    """The pack script commands ``khai-op`` offers: ``inference`` plus every flow the active stacks
+    registered but ``predict`` — read from the tables, so another stack's flows on a pack count too."""
+    script_main = load("khai_pytorch.ops.scripts:script_main")
+    names = [INFERENCE_SCRIPT, *(operation.value for operation in tables.flows
+                                 if operation != Operation.PREDICT)]
+    return {name: partial(script_main, name) for name in names}
+
+
+def _register(tables: Registries) -> None:
+    """Add the model stack's flows, components and script commands, and import its method packages."""
+    flows = load("khai_pytorch.ops.flows")
+    load("khai_pytorch.ops.methods")  # registers the model-gear methods
+
+    tables.flows.update({Operation.PREDICT: flows.predict, Operation.EVALUATE: flows.evaluate,
+                         Operation.TRAIN: flows.train, Operation.INFER: flows.infer,
+                         Operation.EXPORT: flows.export})
+    tables.components.append(_components)
+    tables.components.append(method_components(PACK_BACKED))
+    tables.commands.append(_commands)
+
+
+BACKBONES = _ROOT / "models" / "backbones"
+
+
+PLUGIN = StackPlugin(
+    name="model",
+    operations=frozenset({Operation.PREDICT, Operation.EVALUATE, Operation.TRAIN, Operation.INFER,
+                          Operation.EXPORT, Operation.DISTILL, Operation.QUANTIZE, Operation.MEASURE}),
+    packs_root=_ROOT / "models",
+    packs_package="khai_pytorch.ops.models",
+    register=_register,
+    shared_sources=(
+        _ROOT / "pack.py", _ROOT / "checkpoints.py", _ROOT / "components", _ROOT / "lightning",
+        _ROOT / "objectives", _ROOT / "flows.py", _ROOT / "operations.py", _ROOT / "scripts.py",
+        _ROOT / "models" / "backbones", _ROOT / "models" / "siglip2"),
+)

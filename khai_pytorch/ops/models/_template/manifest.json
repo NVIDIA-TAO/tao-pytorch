@@ -1,0 +1,98 @@
+{
+  "contract_version": 1,
+  "id": "my-model",
+  "title": "My model (template)",
+  "description": "Replace with what the model does, its architecture and where its weights come from.",
+  "tasks": [
+    "segmentation.referring.v1"
+  ],
+  "data_format": "mgd.referring",
+  "roles": [
+    "model"
+  ],
+  "operations": [
+    "predict",
+    "evaluate",
+    "train",
+    "analyze",
+    "mine",
+    "pseudo_label",
+    "infer",
+    "export"
+  ],
+  "entry": "pack.py:MyModelPack",
+  "requirements": {
+    "device": "cpu",
+    "modules": [
+      "torch",
+      "numpy",
+      "pytorch_lightning"
+    ]
+  },
+  "supports_epochs": true,
+  "defaults": {
+    "device": "cpu",
+    "epochs": 1,
+    "batch_size": 1,
+    "learning_rate": 0.01,
+    "export": {
+      "on_cpu": true,
+      "opset_version": 17,
+      "batch_size": -1
+    }
+  },
+  "config_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "device": {
+        "enum": [
+          "cpu",
+          "cuda"
+        ]
+      },
+      "epochs": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "batch_size": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "learning_rate": {
+        "type": "number",
+        "exclusiveMinimum": 0
+      },
+      "export": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "onnx_file": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "on_cpu": {
+            "type": "boolean"
+          },
+          "gpu_id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "opset_version": {
+            "type": "integer",
+            "minimum": 7
+          },
+          "batch_size": {
+            "type": "integer",
+            "minimum": -1
+          },
+          "verbose": {
+            "type": "boolean"
+          }
+        }
+      }
+    }
+  }
+}

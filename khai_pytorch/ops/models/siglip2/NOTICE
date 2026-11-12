@@ -1,0 +1,34 @@
+SigLIP2/PAS integration for KHAI CV
+
+Adapted from NVIDIA TAO PyTorch, Apache License 2.0.
+Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
+Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+
+Reference source revision: 94f7c25136e7638595718a24d66be85d3dc1bc6f
+  nvidia_tao_pytorch/multimodal/clip/model/adapters/siglip2.py
+  nvidia_tao_pytorch/multimodal/clip/model/adapters/base.py
+  nvidia_tao_pytorch/multimodal/clip/model/tokenizers.py
+  nvidia_tao_pytorch/multimodal/clip/model/metadata_mask.py
+  nvidia_tao_pytorch/multimodal/clip/model/masked_siglip_loss.py
+  nvidia_tao_pytorch/cv/backbone_v2/text_utils.py
+
+Changes: reuse KHAI's shared SigLIP2 backbone and DEFT components; replace
+Lightning/OpenCLIP orchestration with a shared SigLIP2 worker runtime; require
+staged local assets and explicit configuration; translate full TAO checkpoints
+strictly; retain the metadata-mask semantics and loss normalization; validate
+paired metadata. Add local DDP feature gathering, metadata-positive weighting,
+LoRA training, AMP, training recovery and standalone PAS relevance evaluation.
+These implementations do not claim full Lightning or public-benchmark parity.
+
+LoRA merge reference revision: 988aaf106b9ffbfc15f7bb7e24446a9a54faaa25
+  nvidia_tao_pytorch/multimodal/clip/model/lora.py (LoRALinear)
+
+Changes: merge TAO original/lora_A/lora_B tensors without constructing adapters;
+require explicit rank/alpha settings instead of module defaults; validate shapes,
+finite merged values and tower coverage; support legacy inner logit parameters
+and the constant backbone mask while preserving strict full-model loading.
+
+Caption canonicalization in TAO follows Google Research big_vision's
+evaluators/proj/image_text/prompt_engineering.py (Apache License 2.0).
+The Apache License is reproduced in LICENSE. Model weights and tokenizer assets
+remain subject to their respective upstream licenses.

@@ -1,0 +1,19 @@
+# The ops this rules package starts as Jobs. tests/gear/test_ops_yaml.py checks it against the builders and
+# against `khai-op describe`. search_student and keep_pareto decide in-process and start no Job; fit is not built.
+ops:
+  - name: distill
+    summary: Distill the teacher into the students (short) or the chosen student (full).
+    stack: model
+    started_by: [distill]
+    components: [student.distill]
+    inputs: [schema_version, model, teacher, students, student, mode, qkd, pool, trained, validation, epochs]
+    outputs: [students, student]             # the slot named by the step's `of` option
+    methods: [logit_kd]                      # registered skeleton: the Job fails with not_implemented
+  - name: quantize
+    summary: Quantize the chosen student to a precision, calibrating on a dataset role.
+    stack: model
+    started_by: [quantize]
+    components: [student.quantize]
+    inputs: [schema_version, model, student, precision, calibration]
+    outputs: [student]
+    methods: [mixed_precision, ptq_fp16, ptq_int8, qkd]   # registered skeletons: the Job fails with not_implemented

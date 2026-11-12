@@ -1,0 +1,121 @@
+# Training, evaluation, inference, export and tracking
+
+How a model trains on PyTorch Lightning, and how `train`, `evaluate`, `infer` and `export` run as operation Jobs. Component hooks: [PACKS.md](PACKS.md#components-hooks); where the code lives: [components](components.md).
+
+## Operations
+
+Every operation is one Job: `khai-op run --job job.json --inputs DIR --outputs DIR` ([decisions](decisions.md#harness-host-and-operation-container-one-job-per-operation)). The model's own operations:
+
+| Operation | Needs | Writes into `--outputs` | `result.json` |
+|---|---|---|---|
+| `train` | `training` (+ optional `validation`) | `model.pth`, `training.json`, `resume.ckpt`, `tracking/` (when enabled), the model's periodic/best weights | `checkpoint`, `tracking` |
+| `evaluate` | `dataset` (annotated) | `measurements.json` | `measurements`, `metrics` (the task's shared scoring) |
+| `infer` | `dataset` (no annotations needed) | `predictions.jsonl`: each row's identity and its prediction in the task's format | `predictions`, `count` |
+| `export` | the checkpoint | ONNX graph(s), `export.json`, the model's sidecars | `exported`, `export_metadata` |
+
+`manifest.json` lists every output with its sha256 and schema: `model-checkpoint` (`model.pth`), `model-training-state` (`resume.ckpt`), `model-onnx` (`*.onnx`), `model-onnx-data` (`*.onnx.data`), `experiment-tracking` (`tracking/`), `json.v1`.
+
+The same flows run without a container: `khai-op train|evaluate|infer|export (--pack DIR | --model ID) ...` (`export` reads no data).
+
+### Example: a train Job
+
+`job.json` is a `JobRequest` (`khai.core.cv.container`) whose payload is a `PackJob` (`khai.core.cv.schema.packs`). Relative paths resolve against `--inputs` (checkpoint, datasets) and `--outputs` (`output` is always `"."`):
+
+```json
+{
+  "operation": "train", "payload_type": "khai.cv.op.v1",
+  "plan_id": "plan_1", "project_id": "project_1", "run_id": "run_1", "step_id": "train", "stage": "planning",
+  "idempotency_key": "<64 hex chars>",
+  "payload": {
+    "contract_version": 1, "operation": "train", "model": "siglip2-pas", "pack": "siglip2-pas",
+    "checkpoint": "model.pth", "output": ".",
+    "training": {"manifest": "data/annotations.jsonl", "images": "data/images"},
+    "config": {
+      "train": {"num_epochs": 2, "num_gpus": 1, "gpu_ids": [0], "precision": "bf16", "log_every_n_steps": 10},
+      "wandb": {"enable": true, "mode": "offline", "project": "khai-siglip2", "name": "pas-ft"}
+    }
+  }
+}
+```
+
+An `export` Job carries no data; an `infer` Job carries `dataset` instead of `training`. `tests/integration/test_lightning_operations.py` runs `train -> infer -> export` this way for the template pack and for SigLIP2/PAS. Chaining Jobs means staging the previous Job's `model.pth` as the next Job's checkpoint input (the host's job; by hand when there is no host).
+
+## Training on PyTorch Lightning
+
+A pack writes the same `Trainer` hooks as before (`build_optimizer`, `training_step(sample) -> loss`, `save_checkpoint`, ...). `Trainer.fit` hands them to `khai_pytorch.ops.lightning`:
+
+- `KhaiLightningModule` wraps the trainer: automatic optimization, an accumulation group's passes averaged (including a smaller last group), gradient clipping (`clip_norm`), a non-finite loss (and, when `finite_gradients_required()`, non-finite gradients) stops training, the LR scheduler steps after every optimizer step that really happened (an fp16 overflow skips it), each pass ticks the Job's progress (which may cancel it).
+- `training.fit` builds `pl.Trainer` on the device the pack loaded the model on (`cpu` / `cuda:N`) with the trainer's `precision()` (`fp32`, `fp16`, `bf16` mixed precision), accumulation, clipping and epochs; the model returns to its device after training.
+- The default loader is the trainer's seeded `order(count, epoch)` in `batch_size()` samples; a trainer may return its own (`train_dataloader`, e.g. SigLIP2's caption-aware global batches).
+- Epoch metrics: the epoch's sample-weighted mean loss and `on_epoch_end`'s metrics (validation) become one `training.json` record, one `ModelPack.report_epoch` line and logger metrics (`train/epoch_loss`, `val/<metric>`); `train/loss` and `train/lr` per step every `train.log_every_n_steps`.
+- `model.pth` is written by rank zero only after every epoch finished: a cancelled, failed or interrupted run never publishes one.
+
+Settings come from the experiment's `train` section (`khai.core.cv.config.common.common_config.TrainConfig`: `checkpoint_interval`, `resume_training_checkpoint_path`, `log_every_n_steps`, ...) when the pack has one; a pack configured with flat settings trains with the defaults.
+
+### Resume (epoch boundary)
+
+`resume.ckpt` (Lightning's checkpoint plus a versioned KHAI section: model id, configuration, epoch records, schedule, optimizer-step count, the trainer's `training_state()`) is written at the end of every `train.checkpoint_interval`-th epoch. A run resumes at the next epoch from `train.resume_training_checkpoint_path`, or, without one, from the output's own `resume.ckpt`: re-running a cancelled Job (same idempotency key, same outputs) continues where it stopped. Resuming refuses another model's state, another KHAI state version and a configuration the trainer's `check_resume` rejects. A run cancelled or failed mid-epoch restarts that epoch. The published checkpoint stays `model.pth`.
+
+### Several GPUs
+
+`world_size() > 1` (SigLIP2: `train.num_gpus x train.num_nodes`) launches `torchrun` ranks under the Job's process (`launch` / `rank`). The Job's process frees its model, supervises the ranks (their output goes to `distributed.log`), relays rank zero's progress into `progress.jsonl` (it stays the only writer) and keeps the Job's cancel and deadline: `Cancelled` stops the whole process group. Each rank runs Lightning DDP (`nccl` on GPUs, `gloo` on CPU) on its `train.gpu_ids` device. Multi-node needs an external rendezvous and is refused.
+
+## Experiment tracking (Weights & Biases)
+
+The experiment's `wandb` section (`WandBConfig`) turns tracking on:
+
+```json
+"wandb": {"enable": true, "mode": "offline", "project": "khai", "name": "run-name", "group": "", "tags": ["training", "khai"]}
+```
+
+- Off unless `enable`; only rank zero tracks. Needs the `tracking` extra (`khai.op[tracking]`); enabling it without `wandb` fails before training.
+- `mode: offline` (the default) writes the run under `tracking/wandb/` in the operation output; publish the output and sync it later with `wandb sync tracking/wandb/offline-run-*`. `online` needs `WANDB_API_KEY` in the worker's environment, put there by the credential provider; never put a key in a config, a Job or a log.
+- The configuration a run records has every non-empty value under a secret-looking key (`key`, `token`, `password`, `secret`, `credential`) redacted.
+- `tracking/run.json` (provider, mode, project, run id, URL when online) becomes `result.json`'s `tracking`. wandb's symlinks (some point outside the output) are removed after the run, so the manifest lists the run's own files.
+
+## Evaluation and inference
+
+`evaluate` and `infer` use the pack's `Evaluator.predictions` (one `Inferencer.predict` per row, ticking the Job's progress); `evaluate` scores them with the task's shared scorer, `infer` writes them with the task's `serialize`. Annotations are not read by `infer`.
+
+## Export
+
+`export` calls `ModelPack.export(output)` -> `Exporter.export`. The base owns: the export device (`export.on_cpu`, `export.gpu_id`; a pack's `prepare("export")` may load the weights straight onto it), a float32 eval copy of the model, `export.onnx_file` inside the output (default `model.onnx`), `torch.onnx.export` per graph (`export.opset_version`; a dynamic batch dimension when `export.batch_size` is -1), `onnx.checker` on every graph, an atomic move out of a temporary directory, no overwrite (`FileExistsError`) and `export.json`:
+
+```json
+{"schema": "khai.export.v1", "model": "siglip2", "format": "onnx", "opset_version": 17, "batch_size": -1,
+ "graphs": [{"path": "model.onnx", "inputs": ["image", "input_ids", "attention_mask"],
+             "outputs": ["image_embedding", "text_embedding", "logit_scale", "logit_bias"],
+             "dynamic_axes": {"image": {"0": "batch"}, "...": {}}}]}
+```
+
+A pack implements `specs(model, target)`; `sidecars(model, directory, target)` adds deployment files (SigLIP2: `model_processor/`, `model_config.json`). TensorRT engines stay with `_deploy/methods/compile` (and SigLIP2's standalone `gen_trt_engine`).
+
+## Dependencies
+
+| Extra | Brings | Needed for |
+|---|---|---|
+| `mgd`, `vision` | torch, `pytorch-lightning` 2.6 | training (every pack) |
+| `tracking` | `wandb` | `wandb.enable` |
+| `export` | `onnx`, `onnxruntime` | `export` |
+
+The GPU image installs `models` (all of them). Imports stay lazy: `khai_pytorch.ops.lightning` modules import Lightning only when a pack trains.
+
+## Coming from TAO
+
+| TAO (`nvidia_tao_pytorch`) | KHAI |
+|---|---|
+| `TAOLightningModule` + per-network `pl_*_model.py` | `KhaiLightningModule` wrapping the pack's `Trainer` hooks (no per-model LightningModule) |
+| `initialize_train_experiment`, `results_dir` | `training.fit`; the Job's `--outputs` |
+| `*_latest.pth` resume | `resume.ckpt`, epoch boundary, validated before use |
+| `TAOStatusLogger` / `status.json` | `progress.jsonl`, `result.json`, `manifest.json` (with cancel and deadline) |
+| `utils/mlops/wandb.py` | `_model/lightning/loggers.py` (offline by default, redacted config, no login in code) |
+| `scripts/export.py` per network | `Exporter` base + the pack's `specs` |
+| `gen_trt_engine` | `_deploy/methods/compile` |
+
+## Limitations
+
+- `evaluate` / `infer` predict one row at a time, on one device; a batched (`Trainer.predict`) path is future work.
+- Every built-in model declares `infer`. Only SigLIP2/PAS and the template declare `export`; other packs refuse export Jobs until their catalog entry declares it and the pack implements `Exporter.specs`.
+- Resume is epoch-boundary only; mid-epoch state is not kept.
+- wandb also writes its own debug log under the user's cache directory (`~/.cache/wandb`), outside the output.
+- GPU tests (`-m gpu`) cover the toy trainer in fp32/fp16/bf16 and SigLIP2 on two NCCL ranks in bf16; multi-node and TensorRT execution are not qualified.

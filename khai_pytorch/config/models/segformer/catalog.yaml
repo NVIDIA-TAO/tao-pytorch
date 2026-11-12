@@ -1,0 +1,40 @@
+# Model-selection metadata. Runtime defaults and schemas live in khai_pytorch/config/models/segformer/.
+contract_version: 1
+id: segformer
+title: SegFormer (MiT, TAO port)
+description: Semantic segmentation with a hierarchical Mix Transformer (MiT-B0..B5) encoder and an all-MLP
+  decoder; ported from NVIDIA TAO PyTorch without TAO or Lightning.
+tasks:
+- segmentation.semantic.v1
+data_format: semantic.class-mask
+roles:
+- model
+operations:
+- predict
+- evaluate
+- train
+- analyze
+- embed
+- mine
+- infer
+entry: pack:SegFormerPack
+requirements:
+  device: cuda
+  modules:
+  - torch
+  - torchvision
+  - timm
+  - PIL
+  - numpy
+supports_epochs: true
+license: Apache-2.0 (NVIDIA TAO PyTorch); see LICENSE
+family: segformer
+variants:
+- mit_b0
+- mit_b1
+- mit_b2
+- mit_b3
+- mit_b4
+- mit_b5
+parameter_count: null
+catalog: []

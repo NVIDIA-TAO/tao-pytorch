@@ -1,0 +1,38 @@
+# Model-selection metadata. Runtime defaults and schemas live in khai_pytorch/config/models/mask_grounding_dino/.
+contract_version: 1
+id: mask-grounding-dino
+title: Mask Grounding DINO (KHAI native)
+description: Referring-expression segmentation. Swin-T + BERT Grounding DINO with mask head and no-target relation
+  head; single-device PyTorch, no compiled extensions.
+tasks:
+- segmentation.referring.v1
+data_format: mgd.referring
+roles:
+- model
+operations:
+- predict
+- evaluate
+- train
+- analyze
+- embed
+- mine
+- pseudo_label
+- infer
+entry: pack:MaskGroundingDinoPack
+requirements:
+  device: cuda
+  modules:
+  - torch
+  - torchvision
+  - transformers
+  - timm
+  - pycocotools
+  - scipy
+  - PIL
+supports_epochs: true
+license: See LICENSE and NOTICE in this directory
+runtime:
+  timeout_s: 14400
+family: grounding-dino
+parameter_count: null
+catalog: []

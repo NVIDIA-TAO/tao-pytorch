@@ -1,0 +1,3 @@
+# PAS recipe; common and SigLIP2 settings are inherited from Python defaults.
+model:
+  variant: siglip2-base-patch16-224

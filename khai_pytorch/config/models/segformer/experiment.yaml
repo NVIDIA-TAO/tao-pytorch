@@ -1,0 +1,67 @@
+# Model recipe over inherited Python defaults. Caller overrides take precedence.
+# Keep worker-specific keys until their execution interfaces migrate.
+device: cuda
+seed: 1234
+task_options: {}
+gap_options: {}
+model:
+  backbone: mit_b0
+  embed_dim: 256
+  layer_norm_eps: null
+  freeze_backbone: false
+train:
+  epochs: 10
+  batch_size: 4
+  accumulation: 1
+  lr: 6.0e-05
+  weight_decay: 0.01
+  policy: linear
+  optimizer: adamw
+  decoder_lr_multiplier: 10.0
+  betas:
+  - 0.9
+  - 0.999
+  momentum: 0.9
+  warmup_fraction: 0.01
+  warmup_start_ratio: 1.0e-06
+  step_gamma: 0.1
+  step_divisions: 3
+checkpoint_loading: strict
+num_classes: 150
+img_size: 512
+mean:
+- 0.5
+- 0.5
+- 0.5
+std:
+- 0.5
+- 0.5
+- 0.5
+augmentation:
+  random_flip:
+    enable: true
+    hflip_probability: 0.5
+    vflip_probability: 0.5
+  random_rotate:
+    enable: true
+    rotate_probability: 0.5
+    angle_list:
+    - 90.0
+    - 180.0
+    - 270.0
+  random_color:
+    enable: true
+    brightness: 0.3
+    contrast: 0.3
+    saturation: 0.3
+    hue: 0.3
+  with_scale_random_crop:
+    enable: true
+    scale_range:
+    - 1.0
+    - 1.2
+  with_random_blur: true
+  with_random_crop: true
+  random_crop_scale:
+  - 0.8
+  - 1.2

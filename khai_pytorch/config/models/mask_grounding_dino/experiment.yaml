@@ -1,0 +1,97 @@
+# Model recipe over inherited Python defaults. Caller overrides take precedence.
+# Keep worker-specific keys until their execution interfaces migrate.
+mean:
+- 0.485
+- 0.456
+- 0.406
+std:
+- 0.229
+- 0.224
+- 0.225
+device: cuda
+seed: 123
+task_options: {}
+gap_options: {}
+model:
+  backbone: swin_tiny_224_1k
+  hidden_dim: 256
+  nheads: 8
+  enc_layers: 6
+  dec_layers: 6
+  dim_feedforward: 2048
+  num_queries: 900
+  num_region_queries: 100
+  log_scale: null
+  class_embed_bias: true
+  text_encoder_type: null
+  pretrained_backbone_path: null
+  train_backbone: true
+  num_feature_levels: 4
+  dropout: 0.0
+  dec_n_points: 4
+  enc_n_points: 4
+  aux_loss: true
+  dilation: false
+  export: false
+  activation_checkpoint: true
+  return_interm_indices:
+  - 1
+  - 2
+  - 3
+  - 4
+  pre_norm: false
+  two_stage_type: standard
+  embed_init_tgt: true
+  dec_pred_bbox_embed_share: true
+  two_stage_bbox_embed_share: false
+  two_stage_class_embed_share: false
+  pe_temperatureH: 20.0
+  pe_temperatureW: 20.0
+  transformer_activation: relu
+  use_text_enhancer: true
+  use_fusion_layer: true
+  use_text_cross_attention: true
+  text_dropout: 0.0
+  fusion_dropout: 0.0
+  fusion_droppath: 0.1
+  use_dn: false
+  dn_number: 100
+  dn_box_noise_scale: 1.0
+  dn_label_noise_ratio: 0.5
+  sub_sentence_present: true
+  max_text_len: 256
+  has_mask: true
+train_env:
+  KHAI_DEFT_EPOCHS: '5'
+  KHAI_DEFT_BATCH_SIZE: '8'
+  KHAI_DEFT_WORKERS: '8'
+  KHAI_DEFT_LEARNING_RATE: '0.00008'
+  KHAI_DEFT_BACKBONE_LEARNING_RATE: '0.000008'
+  KHAI_DEFT_MINING_THRESHOLD: '0.7'
+  KHAI_DEFT_HARD_THRESHOLD: '0.3'
+  KHAI_DEFT_ITERATION: '1'
+  KHAI_DEFT_ITERATIONS_TOTAL: '1'
+train:
+  weight_decay: 0.0001
+  clip_norm: 0.1
+  focal_alpha: 0.25
+  focal_gamma: 2.0
+  matcher:
+    cost_class: 2.0
+    cost_bbox: 5.0
+    cost_giou: 2.0
+    focal_alpha: 0.25
+  loss_weights:
+    loss_ce: 2.0
+    loss_bbox: 5.0
+    loss_giou: 2.0
+    loss_mask: 2.0
+    loss_dice: 5.0
+    loss_rela_nt: 1.0
+    loss_rela_minimap: 1.0
+    loss_rela_union_mask: 1.0
+image_size: 800
+score_threshold: 0.3
+mask_threshold: 0.5
+ioi_threshold: 0.5
+num_select: 100

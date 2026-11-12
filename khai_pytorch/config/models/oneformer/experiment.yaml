@@ -1,0 +1,114 @@
+# Model recipe over inherited Python defaults. Caller overrides take precedence.
+# Keep worker-specific keys until their execution interfaces migrate.
+device: cuda
+seed: 123
+task_options: {}
+gap_options: {}
+model:
+  backbone:
+    name: D2SwinTransformer
+    swin:
+      pretrain_img_size: 224
+      patch_size: 4
+      embed_dim: 96
+      depths:
+      - 2
+      - 2
+      - 6
+      - 2
+      num_heads:
+      - 3
+      - 6
+      - 12
+      - 24
+      window_size: 7
+      mlp_ratio: 4.0
+      qkv_bias: true
+      qk_scale: null
+      drop_rate: 0.0
+      attn_drop_rate: 0.0
+      drop_path_rate: 0.3
+      ape: false
+      patch_norm: true
+      use_checkpoint: false
+      out_features:
+      - res2
+      - res3
+      - res4
+      - res5
+  sem_seg_head:
+    pixel_decoder_name: MSDeformAttnPixelDecoder
+    in_features:
+    - res3
+    - res4
+    - res5
+    convs_dim: 256
+    mask_dim: 256
+    norm: GN
+    common_stride: 4
+    transformer_enc_layers: 6
+    num_classes: 150
+  one_former:
+    transformer_decoder_name: ContrastiveMultiScaleMaskedTransformerDecoder
+    transformer_in_feature: multi_scale_pixel_decoder
+    hidden_dim: 256
+    nheads: 8
+    dim_feedforward: 2048
+    dec_layers: 10
+    class_dec_layers: 2
+    enc_layers: 0
+    pre_norm: false
+    enforce_input_proj: false
+    num_object_queries: 150
+    dropout: 0.1
+    use_task_norm: true
+    class_weight: 2.0
+    mask_weight: 5.0
+    dice_weight: 5.0
+    contrastive_weight: 0.5
+    no_object_weight: 0.1
+    contrastive_temperature: 0.07
+    train_num_points: 12544
+    oversample_ratio: 3.0
+    importance_sample_ratio: 0.75
+    deep_supervision: true
+  text_encoder:
+    context_length: 77
+    width: 256
+    num_layers: 6
+    vocab_size: 49408
+    proj_num_layers: 2
+    n_ctx: 16
+dataset:
+  task_seq_len: 77
+  max_seq_len: 77
+  pixel_mean:
+  - 0.485
+  - 0.456
+  - 0.406
+  pixel_std:
+  - 0.229
+  - 0.224
+  - 0.225
+  test_min_size: 512
+  test_max_size: 2048
+  train_crop_size: 512
+  min_scale: 0.5
+  max_scale: 2.0
+  hflip_probability: 0.5
+  max_size_factor: 4
+train:
+  epochs: 10
+  batch_size: 2
+  accumulation: 1
+  lr: 1.0e-05
+  weight_decay: 0.05
+  backbone_multiplier: 0.1
+  warmup_iters: 0
+  warmup_factor: 0.001
+  poly_power: 0.9
+  clip_norm: 1.0
+checkpoint_loading: strict
+tokenizer: null
+task_padding: zero
+class_names: null

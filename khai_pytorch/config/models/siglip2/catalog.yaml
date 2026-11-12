@@ -1,0 +1,45 @@
+# Model-selection metadata. Runtime defaults and schemas live in khai_pytorch/config/models/siglip2/.
+contract_version: 1
+id: siglip2
+title: SigLIP2 image/text encoders (TAO port)
+description: SigLIP2 image/text encoders for retrieval and KHAI mining, with paired contrastive
+  fine-tuning. PAS-specific defaults are available through the separate siglip2-pas entry.
+tasks:
+- embedding.retrieval.v1
+data_format: retrieval.identities
+roles:
+- model
+- embedder
+operations:
+- predict
+- evaluate
+- train
+- analyze
+- embed
+- mine
+- infer
+- export
+entry: pack:SigLIP2Pack
+requirements:
+  device: cuda
+  modules:
+  - torch
+  - transformers
+  - PIL
+supports_epochs: true
+license: Apache-2.0 (NVIDIA TAO PyTorch wrapper; SigLIP2 weights Apache-2.0 by Google); see LICENSE
+family: siglip2
+variants:
+- siglip2-so400m-patch16-naflex
+- siglip2-so400m-patch14-224
+- siglip2-so400m-patch14-384
+- siglip2-so400m-patch16-256
+- siglip2-so400m-patch16-384
+- siglip2-so400m-patch16-512
+- siglip2-g-384
+- siglip2-base-patch16-224
+- siglip2-base-patch16-256
+- siglip2-base-patch16-384
+- siglip2-base-patch16-512
+parameter_count: null
+catalog: []
