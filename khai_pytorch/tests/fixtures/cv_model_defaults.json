@@ -1,0 +1,302 @@
+{
+  "dinov3": {
+    "device": "cuda",
+    "seed": 0,
+    "dtype": "float32",
+    "model": {
+      "arch": "vit_b"
+    },
+    "train": {
+      "epochs": 3,
+      "batch_size": 32,
+      "accumulation": 1,
+      "lr": 1e-05,
+      "weight_decay": 0.05,
+      "warmup_fraction": 0.1,
+      "temperature": 0.05,
+      "trainable_blocks": 2,
+      "images_per_identity": 4,
+      "augmentation": {
+        "min_scale": 0.6,
+        "hflip_probability": 0.5
+      }
+    },
+    "image_size": 256,
+    "mean": [
+      0.485,
+      0.456,
+      0.406
+    ],
+    "std": [
+      0.229,
+      0.224,
+      0.225
+    ]
+  },
+  "segformer": {
+    "device": "cuda",
+    "seed": 1234,
+    "model": {
+      "backbone": "mit_b0",
+      "embed_dim": 256,
+      "layer_norm_eps": null,
+      "freeze_backbone": false
+    },
+    "checkpoint_loading": "strict",
+    "train": {
+      "epochs": 10,
+      "batch_size": 4,
+      "accumulation": 1,
+      "lr": 6e-05,
+      "weight_decay": 0.01,
+      "policy": "linear",
+      "optimizer": "adamw",
+      "decoder_lr_multiplier": 10.0,
+      "betas": [
+        0.9,
+        0.999
+      ],
+      "momentum": 0.9,
+      "warmup_fraction": 0.01,
+      "warmup_start_ratio": 1e-06,
+      "step_gamma": 0.1,
+      "step_divisions": 3
+    },
+    "num_classes": 150,
+    "img_size": 512,
+    "mean": [
+      0.5,
+      0.5,
+      0.5
+    ],
+    "std": [
+      0.5,
+      0.5,
+      0.5
+    ],
+    "augmentation": {
+      "random_flip": {
+        "enable": true,
+        "hflip_probability": 0.5,
+        "vflip_probability": 0.5
+      },
+      "random_rotate": {
+        "enable": true,
+        "rotate_probability": 0.5,
+        "angle_list": [
+          90,
+          180,
+          270
+        ]
+      },
+      "random_color": {
+        "enable": true,
+        "brightness": 0.3,
+        "contrast": 0.3,
+        "saturation": 0.3,
+        "hue": 0.3
+      },
+      "with_scale_random_crop": {
+        "enable": true,
+        "scale_range": [
+          1,
+          1.2
+        ]
+      },
+      "with_random_blur": true,
+      "with_random_crop": true,
+      "random_crop_scale": [
+        0.8,
+        1.2
+      ]
+    }
+  },
+  "oneformer": {
+    "device": "cuda",
+    "seed": 123,
+    "model": {
+      "backbone": {
+        "name": "D2SwinTransformer",
+        "swin": {
+          "pretrain_img_size": 224,
+          "patch_size": 4,
+          "embed_dim": 96,
+          "depths": [
+            2,
+            2,
+            6,
+            2
+          ],
+          "num_heads": [
+            3,
+            6,
+            12,
+            24
+          ],
+          "window_size": 7,
+          "mlp_ratio": 4.0,
+          "qkv_bias": true,
+          "qk_scale": null,
+          "drop_rate": 0.0,
+          "attn_drop_rate": 0.0,
+          "drop_path_rate": 0.3,
+          "ape": false,
+          "patch_norm": true,
+          "use_checkpoint": false,
+          "out_features": [
+            "res2",
+            "res3",
+            "res4",
+            "res5"
+          ]
+        }
+      },
+      "sem_seg_head": {
+        "pixel_decoder_name": "MSDeformAttnPixelDecoder",
+        "in_features": [
+          "res3",
+          "res4",
+          "res5"
+        ],
+        "convs_dim": 256,
+        "mask_dim": 256,
+        "norm": "GN",
+        "common_stride": 4,
+        "transformer_enc_layers": 6,
+        "num_classes": 150
+      },
+      "one_former": {
+        "transformer_decoder_name": "ContrastiveMultiScaleMaskedTransformerDecoder",
+        "transformer_in_feature": "multi_scale_pixel_decoder",
+        "hidden_dim": 256,
+        "nheads": 8,
+        "dim_feedforward": 2048,
+        "dec_layers": 10,
+        "class_dec_layers": 2,
+        "enc_layers": 0,
+        "pre_norm": false,
+        "enforce_input_proj": false,
+        "num_object_queries": 150,
+        "dropout": 0.1,
+        "use_task_norm": true,
+        "class_weight": 2.0,
+        "mask_weight": 5.0,
+        "dice_weight": 5.0,
+        "contrastive_weight": 0.5,
+        "no_object_weight": 0.1,
+        "contrastive_temperature": 0.07,
+        "train_num_points": 12544,
+        "oversample_ratio": 3.0,
+        "importance_sample_ratio": 0.75,
+        "deep_supervision": true
+      },
+      "text_encoder": {
+        "context_length": 77,
+        "width": 256,
+        "num_layers": 6,
+        "vocab_size": 49408,
+        "proj_num_layers": 2,
+        "n_ctx": 16
+      }
+    },
+    "checkpoint_loading": "strict",
+    "train": {
+      "epochs": 10,
+      "batch_size": 2,
+      "accumulation": 1,
+      "lr": 1e-05,
+      "backbone_multiplier": 0.1,
+      "weight_decay": 0.05,
+      "warmup_iters": 0,
+      "warmup_factor": 0.001,
+      "poly_power": 0.9,
+      "clip_norm": 1.0
+    },
+    "dataset": {
+      "task_seq_len": 77,
+      "max_seq_len": 77,
+      "pixel_mean": [
+        0.485,
+        0.456,
+        0.406
+      ],
+      "pixel_std": [
+        0.229,
+        0.224,
+        0.225
+      ],
+      "test_min_size": 512,
+      "test_max_size": 2048,
+      "train_crop_size": 512,
+      "min_scale": 0.5,
+      "max_scale": 2.0,
+      "hflip_probability": 0.5,
+      "max_size_factor": 4
+    },
+    "tokenizer": null,
+    "task_padding": "zero",
+    "class_names": null
+  },
+  "mask-grounding-dino": {
+    "device": "cuda",
+    "seed": 123,
+    "model": {
+      "backbone": "swin_tiny_224_1k",
+      "hidden_dim": 256,
+      "nheads": 8,
+      "enc_layers": 6,
+      "dec_layers": 6,
+      "dim_feedforward": 2048,
+      "num_queries": 900,
+      "num_region_queries": 100,
+      "log_scale": null,
+      "class_embed_bias": true
+    },
+    "train_env": {
+      "KHAI_DEFT_EPOCHS": "5",
+      "KHAI_DEFT_BATCH_SIZE": "8",
+      "KHAI_DEFT_WORKERS": "8",
+      "KHAI_DEFT_LEARNING_RATE": "0.00008",
+      "KHAI_DEFT_BACKBONE_LEARNING_RATE": "0.000008",
+      "KHAI_DEFT_MINING_THRESHOLD": "0.7",
+      "KHAI_DEFT_HARD_THRESHOLD": "0.3",
+      "KHAI_DEFT_ITERATION": "1",
+      "KHAI_DEFT_ITERATIONS_TOTAL": "1"
+    },
+    "train": {
+      "weight_decay": 0.0001,
+      "clip_norm": 0.1,
+      "focal_alpha": 0.25,
+      "focal_gamma": 2.0,
+      "matcher": {
+        "cost_class": 2.0,
+        "cost_bbox": 5.0,
+        "cost_giou": 2.0
+      },
+      "loss_weights": {
+        "loss_ce": 2,
+        "loss_bbox": 5,
+        "loss_giou": 2,
+        "loss_mask": 2,
+        "loss_dice": 5,
+        "loss_rela_nt": 1,
+        "loss_rela_minimap": 1,
+        "loss_rela_union_mask": 1
+      }
+    },
+    "score_threshold": 0.3,
+    "mask_threshold": 0.5,
+    "ioi_threshold": 0.5,
+    "image_size": 800,
+    "mean": [
+      0.485,
+      0.456,
+      0.406
+    ],
+    "std": [
+      0.229,
+      0.224,
+      0.225
+    ]
+  }
+}

@@ -1,0 +1,31 @@
+# Model recipe over inherited Python defaults. Caller overrides take precedence.
+# Keep worker-specific keys until their execution interfaces migrate.
+mean:
+- 0.485
+- 0.456
+- 0.406
+std:
+- 0.229
+- 0.224
+- 0.225
+device: cuda
+seed: 0
+task_options: {}
+gap_options: {}
+model:
+  arch: vit_b
+train:
+  epochs: 3
+  batch_size: 32
+  accumulation: 1
+  lr: 1.0e-05
+  weight_decay: 0.05
+  warmup_fraction: 0.1
+  temperature: 0.05
+  trainable_blocks: 2
+  images_per_identity: 4
+  augmentation:
+    min_scale: 0.6
+    hflip_probability: 0.5
+dtype: float32
+image_size: 256

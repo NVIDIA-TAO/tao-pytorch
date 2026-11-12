@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+"""Search method catalog: load a pretrained catalog model or a smaller member of the teacher's family as a candidate.
+
+Skeleton: registered, not implemented yet. The NAS controller (khai.harness:
+``khai.harness.cv.runner.decisions.model_gear.nas``) names the candidates; this method materializes one.
+"""
+from collections.abc import Mapping
+from typing import Any
+
+from khai.core.cv.vocab import ErrorCode, Method
+from khai.core.errors import CapabilityError
+from khai.op.registry import register
+from khai_pytorch.ops.methods.nas.base import NasMethod
+
+
+@register(Method.CATALOG_VARIANT)
+class CatalogVariant(NasMethod):
+    """Search method catalog: load a pretrained catalog model or a smaller member of the teacher's family as a candidate."""
+
+    def run(self, request: Mapping[str, Any], context: Any) -> dict[str, Any]:
+        """Not built yet: raises ``CapabilityError`` (``not_implemented``)."""
+        raise CapabilityError(ErrorCode.NOT_IMPLEMENTED.value, "nas.catalog_variant is designed, not built yet")

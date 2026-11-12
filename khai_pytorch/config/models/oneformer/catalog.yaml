@@ -1,0 +1,36 @@
+# Model-selection metadata. Runtime defaults and schemas live in khai_pytorch/config/models/oneformer/.
+contract_version: 1
+id: oneformer
+title: OneFormer semantic segmentation (TAO port)
+description: OneFormer with a Swin backbone, multi-scale deformable-attention pixel decoder and task-conditioned
+  masked transformer decoder, run on the semantic task. Pure PyTorch (no compiled deformable-attention kernel).
+  Loads original OneFormer, TAO and KHAI checkpoints.
+tasks:
+- segmentation.semantic.v1
+data_format: semantic.class-mask
+roles:
+- model
+operations:
+- predict
+- evaluate
+- train
+- analyze
+- embed
+- mine
+- infer
+entry: pack:OneFormerPack
+requirements:
+  device: cuda
+  modules:
+  - torch
+  - torchvision
+  - timm
+  - transformers
+  - scipy
+  - PIL
+  - numpy
+supports_epochs: true
+license: Apache-2.0 (NVIDIA TAO PyTorch port); released OneFormer weights MIT (SHI Labs); see LICENSE
+family: oneformer
+parameter_count: null
+catalog: []

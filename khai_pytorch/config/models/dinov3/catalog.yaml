@@ -1,0 +1,41 @@
+# Model-selection metadata. Runtime defaults and schemas live in khai_pytorch/config/models/dinov3/.
+contract_version: 1
+id: dinov3
+title: DINOv3 image encoder (TAO port)
+description: 'Meta DINOv3 ViT (timm) as an image encoder: CLS-token embeddings for retrieval evaluation and
+  KHAI mining, fine-tuned for retrieval with a supervised contrastive objective. Loads timm or Hugging Face
+  transformers weights.'
+tasks:
+- embedding.retrieval.v1
+data_format: retrieval.identities
+roles:
+- model
+- embedder
+operations:
+- predict
+- evaluate
+- train
+- analyze
+- embed
+- mine
+- infer
+entry: pack:DINOv3Pack
+requirements:
+  device: cuda
+  modules:
+  - torch
+  - timm
+  - PIL
+supports_epochs: true
+license: Apache-2.0 (NVIDIA TAO PyTorch wrapper and checkpoint remapping); DINOv3 weights under Meta's DINOv3
+  License; see LICENSE
+family: dinov3
+variants:
+- vit_s
+- vit_s_plus
+- vit_b
+- vit_l
+- vit_h_plus
+- vit_7b
+parameter_count: null
+catalog: []
