@@ -1,0 +1,40 @@
+# Merging a change to these files into khai needs approval from their owners,
+# enforced by "Code owner approval" in Settings > Repository > Protected branches.
+
+/.gitlab/CODEOWNERS     @hqtran @hnong
+.gitlab/                @hqtran @hnong
+.gitlab-ci.yml          @hqtran @hnong
+Jenkinsfile             @hqtran @hnong
+Jenkinsfile.*           @hqtran @hnong
+.pre-commit-config.yaml @hqtran @hnong
+tox.ini                 @hqtran @hnong
+noxfile.py              @hqtran @hnong
+Makefile                @hqtran @hnong
+.gitmodules             @hqtran @hnong
+
+uv.lock                 @hqtran
+poetry.lock             @hqtran
+Pipfile.lock            @hqtran
+package-lock.json       @hqtran
+yarn.lock               @hqtran
+pnpm-lock.yaml          @hqtran
+
+pyproject.toml          @hqtran
+setup.cfg               @hqtran
+requirements*.txt       @hqtran
+constraints*.txt        @hqtran
+Pipfile                 @hqtran
+package.json            @hqtran
+environment.yml         @hqtran
+environment.yaml        @hqtran
+
+Dockerfile              @hqtran
+Dockerfile.*            @hqtran
+*.Dockerfile            @hqtran
+
+third_party/            @hqtran
+LICENSE                 @hqtran
+LICENSE.*               @hqtran
+LICENSE-3rd-party.txt   @hqtran
+THIRD_PARTY_NOTICES.md  @hqtran
+NOTICE                  @hqtran
