@@ -1,7 +1,7 @@
 # Merging a change to these files into khai needs approval from their owners,
 # enforced by "Code owner approval" in Settings > Repository > Protected branches.
 
-/CODEOWNERS             @hqtran @hnong
+/.gitlab/CODEOWNERS     @hqtran @hnong
 .gitlab/                @hqtran @hnong
 .gitlab-ci.yml          @hqtran @hnong
 Jenkinsfile             @hqtran @hnong
