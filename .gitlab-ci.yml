@@ -1,0 +1,78 @@
+# =============================================================================
+# tao-pytorch - DEVELOP pipeline, GitLab side
+# =============================================================================
+# Runs for merge requests into khai, and for a manual run on khai; no pipeline
+# is created for any other branch.
+# 1. mr-format-check: MR title and size checks from gitlab-library (merge
+#    request pipelines only).
+# 2. jenkins-develop: trigger_jenkins starts the Jenkins job tao-pytorch-khai-develop,
+#    which runs gitlab-tao-khai/tao-pytorch/Jenkinsfile.develop from
+#    khai/infrastructure/jenkins-pipelines on exactly the commit this pipeline
+#    is testing, and streams its log and result back into this job.
+#
+# JENKINS_USER and JENKINS_TOKEN (the SSA service account khai-gitlab-ci) are
+# CI/CD variables inherited from the KHAI group. JENKINS_URL is a CI/CD variable
+# of this project (Settings > CI/CD > Variables):
+# https://prod.blsm.nvidia.com/ssa/vrdc-khai-dev-ci/job/tao-pytorch-khai-develop/
+# =============================================================================
+
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "khai"'
+    - if: '$CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_BRANCH == "khai"'
+
+include:
+  - project: 'khai/infrastructure/gitlab-library'
+    # Pinned to a reviewed commit so library changes cannot alter this pipeline
+    # unnoticed.
+    ref: a2fdeebdc24bc340a242912e0088e12b1ab22be2
+    file:
+      - 'check-mr-lines.yml'
+      - 'validate-mr-title.yml'
+      - 'trigger-jenkins.yml'
+
+stages:
+  - mr-format-check
+  - jenkins-develop
+
+variables:
+  # check_mr_lines needs the target branch history to find the merge base.
+  GIT_DEPTH: '0'
+
+check_mr_lines:
+  stage: mr-format-check
+  # Shared tag of the eight KHAI runners.
+  tags: [khai-docker]
+  # The template installs cloc and git with apk.
+  image: alpine:3.20
+
+validate_mr_title:
+  # The template's `stage: ${VALIDATE_MR_TITLE_STAGE:-...}` is not expanded by
+  # GitLab, so the stage must be set here.
+  stage: mr-format-check
+  tags: [khai-docker]
+  # The template's check uses bash-only `[[ =~ ]]`.
+  image: bash:5
+
+trigger_jenkins:
+  stage: jenkins-develop
+  tags: [khai-docker]
+  # The library needs bash, curl and jq.
+  image: alpine:3.20
+  before_script:
+    - apk add --no-cache bash curl jq
+    # The branch and exact commit for Jenkins to build, and the merge request's
+    # target branch (empty in a manual run). In merged-results pipelines
+    # CI_COMMIT_SHA is a temporary merge commit on no branch, so the source
+    # branch SHA is used when GitLab provides it.
+    - |
+      export JENKINS_BUILD_PARAMETERS="$(jq -cn \
+        --arg repo "${CI_MERGE_REQUEST_SOURCE_PROJECT_URL:-$CI_PROJECT_URL}.git" \
+        --arg branch "${CI_MERGE_REQUEST_SOURCE_BRANCH_NAME:-$CI_COMMIT_REF_NAME}" \
+        --arg sha "${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}" \
+        --arg target "${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-}" \
+        '{GITLAB_REPO_URL: $repo, GITLAB_BRANCH: $branch, GITLAB_COMMIT_SHA: $sha, GITLAB_TARGET_BRANCH: $target}')"
+  # Merge request pipelines, plus a manual Build -> Pipelines -> Run pipeline.
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_PIPELINE_SOURCE == "web"'
