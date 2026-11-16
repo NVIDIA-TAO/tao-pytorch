@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 """Model-architecture gear steps (SDD Model Gear): fit ladder, NAS controller, distill, score, Pareto
-pick, quantize. The deployment steps live in the deploy gear's rules (khai-deploy).
+pick, quantize, export. The deployment steps live in the deploy gear's rules (khai-deploy).
 
 The teacher is the run spec's ``checkpoint`` slot (the best of the data-gear run it continues, or the
 model the user brought). Decisions (``search_student`` with the rule strategy, ``keep_pareto``) are pure
@@ -13,7 +13,7 @@ has no component yet, so building a workflow that uses it fails (``not_implement
 checks its search method when the workflow is built.
 """
 
-from khai.core.cv.vocab import ComponentId, Slot, StopCause
+from khai.core.cv.vocab import ComponentId, Operation, Slot, StopCause, operation_component
 
 from khai.harness.cv.documents import SCHEMA_VERSION
 from khai.harness.cv.runner.engine import stop_when
@@ -117,3 +117,18 @@ def quantize(plan, step_id, options):
         ),
     )
     plan.give(Slot.STUDENT, step_id, "student")
+
+
+def export(plan, step_id, options):
+    """Export a checkpoint (``of``; a quantized one exports its Q/DQ nodes) with the bound model's
+    ``export.<model>``: ONNX graphs and ``export.json``; the exported slot then reads the result
+    (``components.Exported``: the metadata and every file it lists).
+    """
+    plan.add(
+        step_id,
+        (
+            operation_component(Operation.EXPORT, plan.binding.model),
+            {"schema_version": SCHEMA_VERSION, "checkpoint": plan.slots[options["of"]]},
+        ),
+    )
+    plan.give(Slot.EXPORTED, step_id)

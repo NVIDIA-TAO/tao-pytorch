@@ -193,7 +193,8 @@ Export is an operation (`khai-op run` with operation `export`) through the share
 `Exporter`; `SigLIP2Exporter` names the graphs and sidecars. ONNX export requires
 the optional `onnx` package (`export` extra). It writes `model.onnx` (or
 `model_vision.onnx` and `model_text.onnx`), `model_processor/`, `model_config.json`
-and `export.json` (`khai.export.v1`). Configure fixed image dimensions,
+and `export.json` (`khai.export.v1`). Configure fixed image dimensions, the image input
+(`export.image_input`: `float32` normalized pixels, or `uint8` resized pixels normalized in the graph),
 combined or separate encoders, and static or dynamic batch size. CPU export is
 selected before loading weights. Graphs include normalized features; combined
 export also returns learned calibration. Processor assets and effective config

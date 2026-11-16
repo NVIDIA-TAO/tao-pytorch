@@ -11,6 +11,7 @@ from khai_pytorch.gear.decisions.nas.space import catalog_candidates
 from khai_pytorch.gear.decisions.nas.strategies import propose
 from khai_pytorch.gear.steps import (
     distill,
+    export,
     fit,
     keep_pareto,
     quantize,
@@ -24,6 +25,7 @@ STEPS = {
     "distill": distill,
     "keep_pareto": keep_pareto,
     "quantize": quantize,
+    "export": export,
 }
 PREPARE = {}
 DEFAULTS = {

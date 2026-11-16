@@ -4,10 +4,13 @@
 
 Methods (one file each, registered by name; one per ``vocab.FitAction`` rung):
 
-* ``ptq_fp16``         FP16 export.  (skeleton)
-* ``ptq_int8``         Post-training INT8 quantization, calibrated on the proxy role (ModelOpt).  (skeleton)
-* ``mixed_precision``  INT8 with sensitive layers kept in FP16.  (skeleton)
+* ``ptq_fp16``         Cast to FP16 (``keep_fp32`` modules stay in FP32).
+* ``ptq_int8``         Post-training INT8 fake quantization (ModelOpt), calibrated on the calibration role.
+* ``mixed_precision``  INT8 with the ``keep_fp16`` layers left in floating point (no sensitivity search yet).
 * ``qkd``              Quantization-aware distillation.  (skeleton)
+
+``QuantizeMethod.run`` (``base.py``) is the Job they share: load, calibrate, quantize in place, save a quantized
+checkpoint (``khai_pytorch.ops.quantization``) that ``ModelPack.load`` restores for evaluate and export.
 """
 from khai_pytorch.ops.methods.quantize.base import QuantizeMethod
 from khai_pytorch.ops.methods.quantize.mixed_precision import MixedPrecision

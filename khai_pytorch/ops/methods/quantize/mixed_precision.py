@@ -1,24 +1,26 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""Fit ladder rung mixed_precision: INT8 with the sensitive layers kept in FP16 (the layers come from the decision point).
+"""Fit ladder rung mixed_precision: INT8 (``ptq_int8``) with named layers left in floating point.
 
-Skeleton: registered, not built yet (``run`` raises ``not_implemented``); this module is its only home.
+``keep_fp16`` names the layers (``fnmatch`` module patterns, e.g. the ``next_fit_action`` answer); they join the
+unquantized modules. Finding the ``sensitive_layers`` most sensitive layers on its own is not built yet: without
+``keep_fp16`` the Job fails with ``not_implemented``.
 """
-from collections.abc import Mapping
-from typing import Any
 
-from khai.core.cv.vocab import ErrorCode, Hook, Method
+from khai.core.cv.vocab import ErrorCode, Method
 from khai.core.errors import CapabilityError
 from khai.op.registry import register
-from khai_pytorch.ops.methods.quantize.base import QuantizeMethod
+from khai_pytorch.ops.methods.quantize.base import Quantizing
+from khai_pytorch.ops.methods.quantize.ptq_int8 import PtqInt8
 
 
 @register(Method.MIXED_PRECISION)
-class MixedPrecision(QuantizeMethod):
-    """Fit ladder rung mixed_precision: INT8 with the sensitive layers kept in FP16 (the layers come from the decision point)."""
+class MixedPrecision(PtqInt8):
+    """Fit ladder rung mixed_precision: INT8 with the ``keep_fp16`` layers left in floating point."""
 
-    requires = (Hook.EXPORT,)
-
-    def run(self, request: Mapping[str, Any], context: Any) -> dict[str, Any]:
-        """Not built yet: raises ``CapabilityError`` (``not_implemented``)."""
-        raise CapabilityError(ErrorCode.NOT_IMPLEMENTED.value, "quantize.mixed_precision is designed, not built yet")
+    def excluded(self, quantizing: Quantizing) -> list[str]:
+        """The INT8 exclusions plus ``keep_fp16``; ``CapabilityError`` (``not_implemented``) without it."""
+        if not self.params["keep_fp16"]:
+            raise CapabilityError(ErrorCode.NOT_IMPLEMENTED.value,
+                                  "quantize.mixed_precision cannot find sensitive layers yet; give keep_fp16")
+        return [*super().excluded(quantizing), *self.params["keep_fp16"]]

@@ -8,7 +8,11 @@ from typing import Any
 import torch
 from transformers import AutoConfig
 
-from khai_pytorch.ops.models.siglip2.model.dual_encoder import build_dual_encoder
+from khai_pytorch.ops.models.backbones.siglip2 import siglip2
+from khai_pytorch.ops.models.siglip2.model.dual_encoder import (
+    SigLIP2DualEncoder,
+    build_dual_encoder,
+)
 from khai_pytorch.ops.models.siglip2.utils.dual_checkpoint import PasCheckpoint
 from khai_pytorch.ops.models.siglip2.utils.snapshot import release
 
@@ -88,4 +92,15 @@ def build_model(config: dict[str, Any], checkpoint: str | Path) -> Any:
         if value is not None:
             with torch.no_grad():
                 getattr(model.inner, name).fill_(value)
+    return model.to(execution_device(config), getattr(torch, config["dtype"])).eval()
+
+
+def build_architecture(config: dict[str, Any]) -> Any:
+    """The dual encoder ``build_model`` builds, uninitialized (a quantized checkpoint's weights are loaded into it),
+    on the configured device and dtype.
+    """
+    validate_experiment(config)
+    architecture(config)
+    options = config["model"]
+    model = SigLIP2DualEncoder(siglip2(options["variant"], str(required_path(options["snapshot"], "model.snapshot"))))
     return model.to(execution_device(config), getattr(torch, config["dtype"])).eval()

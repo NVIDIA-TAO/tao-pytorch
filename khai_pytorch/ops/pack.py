@@ -14,11 +14,16 @@ A pack names its component classes and implements ``build_model``::
         exporter_class = ".scripts.export:MyExporter"           # optional (default: no export)
 
         def build_model(self, checkpoint): ...
+        def build_architecture(self): ...                          # optional: to load quantized checkpoints
 
 A name is ``"module:Class"`` (relative to the pack's package when it starts with
 ``.``) or a class. Components share the pack's configuration and loaded model and
 are imported and created on first use, so heavy imports wait until needed. ``load``/``predict``/``train`` delegate to them, so the core flows
 work the same for every pack; a pack may still override them directly.
+
+``load`` also reads a quantized checkpoint (``ops.quantization``: written by a quantize method): it restores the
+quantized model on ``build_architecture``'s bare network and keeps how it was quantized in ``quantization``, so every
+operation (evaluate, export ...) runs the quantized model unchanged.
 """
 from collections.abc import Mapping
 import json
@@ -37,6 +42,7 @@ from khai.op import tasks
 from khai.op.components.base import UnsupportedOperation
 from khai.op.components.base import Component
 from khai.op.resolved import NO_VALUES, Resolved
+from khai_pytorch.ops import quantization
 
 GAP_ANALYZER = "gap_analyzer"
 
@@ -55,10 +61,12 @@ class ModelPack:
     exporter_class = Exporter
     gap_analyzer_class = None  # None: the analyzer registered for the pack's task (the data stack's).
     resolved: Resolved = NO_VALUES  # the decision values of the Job the pack runs in (``flows.run`` sets them)
+    quantize_exclude: tuple[str, ...] = ()  # module-name patterns the model is never quantized in (``fnmatch``)
 
     def __init__(self, manifest: Mapping[str, Any], pack_dir: str | Path, config: dict[str, Any]) -> None:
         self.manifest, self.pack_dir, self.config = manifest, Path(pack_dir), config
         self.model, self.checkpoint, self._components = None, None, {}
+        self.quantization: Mapping[str, Any] | None = None  # how the loaded checkpoint was quantized, if it was
 
     def _component_class(self, name: str) -> type:
         """The class named by ``<name>_class``: a class, a ``"module:Class"`` name, or None for the task's analyzer."""
@@ -88,15 +96,26 @@ class ModelPack:
         """Build the network and load ``checkpoint``; return the model the components use."""
         raise UnsupportedOperation(f"{self.manifest['id']} does not implement build_model")
 
+    def build_architecture(self) -> Any:
+        """The network ``build_model`` builds, on the same device and dtype, without trained weights (a quantized
+        checkpoint's weights are loaded into it).
+        """
+        raise UnsupportedOperation(f"{self.manifest['id']} cannot load quantized checkpoints (no build_architecture)")
+
     def prepare(self, operation: str) -> None:
         """Adjust the configuration for ``operation`` before ``load`` (e.g. the export device); default: nothing."""
 
     def load(self, checkpoint: str | Path) -> None:
         """Build the model from ``checkpoint`` for the components to use (``checkpoint`` is kept: a launched
-        training's ranks load it again).
+        training's ranks load it again); a quantized checkpoint is restored on ``build_architecture`` and its record
+        kept in ``quantization``.
         """
         self.checkpoint = Path(checkpoint)
-        self.model = self.build_model(checkpoint)
+        if not quantization.is_quantized(checkpoint):
+            self.quantization, self.model = None, self.build_model(checkpoint)
+            return
+        quantized = quantization.read(checkpoint)
+        self.quantization, self.model = quantized.quantization, quantized.restore(self.build_architecture())
 
     def predict(self, row: Mapping[str, Any], image_root: str | Path) -> Any:
         """One row's prediction in the task's format."""

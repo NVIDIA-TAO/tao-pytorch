@@ -35,7 +35,8 @@ Required settings: `deployment`, `search_space`. Optional: `search_rounds`, `can
 | `search_student` | Proposes the round's students for the teacher in the configured search space, given the scores of earlier rounds. Checks the space's search method when the workflow is built. | in-process | `student.search` | none | never |
 | `distill` | Distills the teacher into the students (short) or the chosen student (full) on the pool. | Job | `student.distill` | `distill` | never |
 | `keep_pareto` | Keeps the Pareto-best students of the scores and the search history and picks one. | in-process | `student.pareto` | none | the front did not improve for `patience` rounds: `pareto_converged` |
-| `quantize` | Quantizes the chosen student to a precision, calibrating on a dataset role. No predefined workflow uses it. | Job | `student.quantize` | `quantize` | never |
+| `quantize` | Quantizes the chosen student to a precision, calibrating on a dataset role. No predefined workflow uses it; its builder still sends the request the worker had before `QuantizeRequest` (see Not built yet). | Job | `student.quantize` | `quantize` | never |
+| `export` | Exports a checkpoint (`of`; a quantized one with its Q/DQ nodes) as ONNX graphs with `export.json` (`khai.export.v1`); the `exported` slot reads the result. Used by the `quantize` workflow, which does not build until `fit` does. | Job | `export.<model>` (packs that declare `export`) | `export` | never |
 
 ## Decisions
 
@@ -61,7 +62,9 @@ Nothing. The strategies that would hand a decision to an agent (`astra_enhanced`
 | Step `fit` | Building a workflow that uses it fails with `not_implemented`: the fit ladder's rungs (`quantize.ptq_fp16` / `ptq_int8` / `mixed_precision` / `qkd`, measured on the target) need a fitter component. |
 | Strategies `astra_enhanced`, `astra_direct` | Proposing with one fails with `not_implemented`. |
 | Search methods `weight_sharing`, `agentic` | Experimental: refused without `experimental: true`, and not built. |
-| Methods `distill.logit_kd` and `quantize.ptq_fp16`, `ptq_int8`, `mixed_precision`, `qkd` | Registered skeletons in the model stack: a `distill` or `quantize` Job fails with `not_implemented`. |
+| Methods `distill.logit_kd` and `quantize.qkd` | Registered skeletons in the model stack: the Job fails with `not_implemented`. |
+| `quantize.mixed_precision` without `keep_fp16` | Finding the `sensitive_layers` on its own is not built: the Job fails with `not_implemented`. |
+| Step `quantize`'s request | The worker's `quantize.ptq_fp16` / `ptq_int8` / `mixed_precision` (ModelOpt fake quantization, a quantized checkpoint) read `QuantizeRequest` (`model`, `pack`, `config`, `checkpoint`, `precision`, `calibration`, `calibration_role`); the step builder still sends `student` / `calibration`, so the step's Job fails validation until the builder is updated with the fit ladder. |
 
 ## Where the ops run
 

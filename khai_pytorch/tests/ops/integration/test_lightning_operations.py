@@ -90,8 +90,10 @@ def test_template_trains_infers_and_exports_as_jobs(tmp_path):
     assert (result["exported"], result["export_metadata"]) == (["model.onnx"], "export.json")
     assert files["model.onnx"]["schema"] == "model-onnx"
     metadata = json.loads((exported / "export.json").read_text())
-    assert (metadata["schema"], metadata["model"], [graph["path"] for graph in metadata["graphs"]]) == \
+    assert (metadata["schema"], metadata["model"], [graph["file"]["path"] for graph in metadata["graphs"]]) == \
         ("khai.export.v1", "my-model", ["model.onnx"])
+    assert metadata["source"] == hashlib.sha256((inputs / "model.pth").read_bytes()).hexdigest()
+    assert metadata["quantization"] is None and metadata["graphs"][0]["inputs"][0]["shape"][0] == "batch"
     session = onnxruntime.InferenceSession(str(exported / "model.onnx"), providers=["CPUExecutionProvider"])
     trained_score = torch.load(inputs / "model.pth", weights_only=True)["score"].numpy()
     [score] = session.run(None, {name.name: torch.zeros(2, 3, 8, 8).numpy() for name in session.get_inputs()})
