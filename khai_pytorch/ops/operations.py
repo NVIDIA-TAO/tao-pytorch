@@ -1,11 +1,12 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""The model stack's Job components: ``PredictOp``, ``EvaluateOp`` and ``TrainOp`` (one model binding's
-native run), built on the runtime's ``ModelOperation``. ``OPERATION_COMPONENTS`` maps each operation to its class.
+"""The model stack's Job components: ``PredictOp``, ``EvaluateOp``, ``TrainOp`` and ``ExportOp`` (one model
+binding's native run), built on the runtime's ``ModelOperation``. ``OPERATION_COMPONENTS`` maps each operation to its class.
 """
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
+import json
 from pathlib import Path
 from typing import Any
 
@@ -179,4 +180,32 @@ class TrainOp(ModelOperation):
                 "trained_sample_ids": list(trained.sample_ids), "provenance": trained.provenance}
 
 
-OPERATION_COMPONENTS = {Operation.PREDICT: PredictOp, Operation.EVALUATE: EvaluateOp, Operation.TRAIN: TrainOp}
+class ExportOp(ModelOperation):
+    """Export a checkpoint (quantized or not) as ONNX graphs with ``export.json``; every exported file is stored."""
+
+    operation, kind = Operation.EXPORT, ComponentKind.EXPORTER
+
+    def execute(self, call: Invocation) -> dict[str, Any]:
+        """Export the checkpoint: ``export.json`` and every file it lists stored as objects, and the provenance."""
+        binding = self.binding
+        self.run_native(binding, OperationIO(call.workspace, call.output, call.checkpoint, resolved=call.context.resolved))
+        metadata = binding.spec.export_metadata(call.output)
+        document = json.loads(metadata.read_text())
+        files = [call.artifacts.put_file(metadata.parent / entry["path"], schema)
+                 for entry, schema in _exported_files(document)]
+        return {"schema_version": SCHEMA_VERSION,
+                "metadata": call.artifacts.put_file(metadata, ArtifactSchema.EXPORT_METADATA), "files": files,
+                "provenance": self.run_provenance(call)}
+
+
+def _exported_files(document: Mapping[str, Any]) -> list[tuple[Mapping[str, Any], ArtifactSchema]]:
+    """Every file ``export.json`` lists with its artifact schema: graphs, their external data, then sidecars."""
+    files = []
+    for graph in document["graphs"]:
+        files.append((graph["file"], ArtifactSchema.ONNX_MODEL))
+        files += [(entry, ArtifactSchema.ONNX_DATA) for entry in graph["external_data"]]
+    return files + [(entry, ArtifactSchema.EXPORT_SIDECAR) for entry in document["sidecars"]]
+
+
+OPERATION_COMPONENTS = {Operation.PREDICT: PredictOp, Operation.EVALUATE: EvaluateOp, Operation.TRAIN: TrainOp,
+                        Operation.EXPORT: ExportOp}

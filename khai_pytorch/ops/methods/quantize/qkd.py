@@ -7,7 +7,7 @@ Skeleton: registered, not built yet (``run`` raises ``not_implemented``); this m
 from collections.abc import Mapping
 from typing import Any
 
-from khai.core.cv.vocab import ErrorCode, Hook, Method
+from khai.core.cv.vocab import ErrorCode, Hook, Method, QuantizedPrecision
 from khai.core.errors import CapabilityError
 from khai.op.registry import register
 from khai_pytorch.ops.methods.quantize.base import QuantizeMethod
@@ -18,6 +18,7 @@ class Qkd(QuantizeMethod):
     """Fit ladder rung qkd: quantization-aware distillation from the FP teacher."""
 
     requires = (Hook.EXPORT, Hook.KD_LOSS,)
+    precision = QuantizedPrecision.INT8
 
     def run(self, request: Mapping[str, Any], context: Any) -> dict[str, Any]:
         """Not built yet: raises ``CapabilityError`` (``not_implemented``)."""

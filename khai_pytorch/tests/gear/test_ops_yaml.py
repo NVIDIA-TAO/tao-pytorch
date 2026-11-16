@@ -17,7 +17,7 @@ from khai.harness.cv.runner.compose import JOB_COMPONENTS
 from khai.op.container import describe
 
 OPS = yaml.safe_load((Path(gear.__file__).parents[1] / "skills" / "khai-model-gear" / "references" / "ops.yaml").read_text())["ops"]
-PATTERNS = ("analyze.<model>.<task>", "mine.<model>")
+PATTERNS = ("analyze.<model>.<task>", "mine.<model>", "export.<model>")
 
 
 def test_every_entry_has_the_full_schema():

@@ -16,4 +16,15 @@ ops:
     components: [student.quantize]
     inputs: [schema_version, model, student, precision, calibration]
     outputs: [student]
-    methods: [mixed_precision, ptq_fp16, ptq_int8, qkd]   # registered skeletons: the Job fails with not_implemented
+    # ptq_fp16 / ptq_int8 run (ModelOpt); mixed_precision runs when given keep_fp16; qkd is a registered skeleton.
+    # The worker reads khai.core's QuantizeRequest (model, pack, config, checkpoint, precision, calibration,
+    # calibration_role): the step builder still sends the older keys above until the fit ladder is built.
+    methods: [mixed_precision, ptq_fp16, ptq_int8, qkd]
+  - name: export
+    summary: Export a checkpoint (quantized or not) as ONNX graphs with export.json (khai.export.v1).
+    stack: model
+    started_by: [export]
+    components: [export.<model>]               # the bound model's operation (packs that declare export)
+    inputs: [schema_version, checkpoint]
+    outputs: [metadata, files, provenance]
+    methods: []

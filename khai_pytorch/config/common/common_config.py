@@ -36,6 +36,7 @@ from khai_pytorch.config.common.fields import (
     WeightDecay,
 )
 from khai.core.cv.schema.common import Count, Document, Positive
+from khai.core.cv.schema.export import ImageInput
 
 BatchSize = Literal[-1] | Positive
 
@@ -192,6 +193,13 @@ class ExportConfig(Document):
     verbose: bool = Field(default=False, description="Enable detailed export logging.")
     export_format: ExportFormat = Field(
         default=ExportFormat.ONNX, description="Model export format, subject to worker support."
+    )
+    image_input: ImageInput = Field(
+        default=ImageInput.FLOAT32,
+        description=(
+            "Image graph input: uint8 resized pixels normalized inside the graph, "
+            "or float32 normalized outside it."
+        ),
     )
 
 

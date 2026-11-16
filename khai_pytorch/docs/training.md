@@ -79,14 +79,11 @@ The experiment's `wandb` section (`WandBConfig`) turns tracking on:
 
 ## Export
 
-`export` calls `ModelPack.export(output)` -> `Exporter.export`. The base owns: the export device (`export.on_cpu`, `export.gpu_id`; a pack's `prepare("export")` may load the weights straight onto it), a float32 eval copy of the model, `export.onnx_file` inside the output (default `model.onnx`), `torch.onnx.export` per graph (`export.opset_version`; a dynamic batch dimension when `export.batch_size` is -1), `onnx.checker` on every graph, an atomic move out of a temporary directory, no overwrite (`FileExistsError`) and `export.json`:
+`export` calls `ModelPack.export(output)` -> `Exporter.export`. The base owns: the export device (`export.on_cpu`, `export.gpu_id`; a pack's `prepare("export")` may load the weights straight onto it), an eval copy of the model (float32; float16 for an FP16-quantized checkpoint), `export.onnx_file` inside the output (default `model.onnx`), `torch.onnx.export` per graph (`export.opset_version`; a dynamic batch dimension when `export.batch_size` is -1; one `<graph>.data` external-data file for a graph over the protobuf limit), `onnx.checker` on every graph, an atomic move out of a temporary directory, no overwrite (`FileExistsError`) and `export.json`.
 
-```json
-{"schema": "khai.export.v1", "model": "siglip2", "format": "onnx", "opset_version": 17, "batch_size": -1,
- "graphs": [{"path": "model.onnx", "inputs": ["image", "input_ids", "attention_mask"],
-             "outputs": ["image_embedding", "text_embedding", "logit_scale", "logit_bias"],
-             "dynamic_axes": {"image": {"0": "batch"}, "...": {}}}]}
-```
+`export.json` is tao-core's `khai.export.v1` (`khai.core.cv.schema.export.ExportMetadata`), checked before it is written: per graph its typed inputs and outputs (dtype and shape from tracing, `batch` for the dynamic axis, a role such as `image` or `embedding`), the file's sha256 and size, its external data, the preprocessing of its inputs and the embedding spaces of its outputs; the sidecar files; `source` (the checkpoint's sha256); `quantization` (from a quantized checkpoint, else null); the producer's versions; `validation.onnx_checker`. A pack's `ExportSpec` names the graph (`name`), the tensor `roles`, the `preprocess` steps and the `embeddings`; the base fills in everything traced or hashed.
+
+A quantized checkpoint (`ops/methods/quantize/`, `ops/quantization.py`) is loaded by `ModelPack.load` on the pack's `build_architecture`, so `evaluate` scores the quantized model and `export` writes its quantizers as QuantizeLinear / DequantizeLinear nodes (INT8). ONNX Runtime matches the fake-quantized model only with graph optimizations off (`ORT_DISABLE_ALL`): its optimized CPU kernels run real INT8 arithmetic and differ.
 
 A pack implements `specs(model, target)`; `sidecars(model, directory, target)` adds deployment files (SigLIP2: `model_processor/`, `model_config.json`). TensorRT engines stay with `_deploy/methods/compile` (and SigLIP2's standalone `gen_trt_engine`).
 
@@ -97,6 +94,7 @@ A pack implements `specs(model, target)`; `sidecars(model, directory, target)` a
 | `mgd`, `vision` | torch, `pytorch-lightning` 2.6 | training (every pack) |
 | `tracking` | `wandb` | `wandb.enable` |
 | `export` | `onnx`, `onnxruntime` | `export` |
+| `quantize` | `nvidia-modelopt` | `quantize.ptq_int8`, `quantize.mixed_precision`, loading INT8 checkpoints |
 
 The GPU image installs `models` (all of them). Imports stay lazy: `khai_pytorch.ops.lightning` modules import Lightning only when a pack trains.
 

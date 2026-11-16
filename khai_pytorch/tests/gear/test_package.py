@@ -27,7 +27,7 @@ def test_the_package_exports_the_gear_tables():
     for name in ("GEAR", "STEPS", "PREPARE", "DEFAULTS", "register"):
         assert getattr(rules, name, None) is not None, name
     assert rules.PREPARE == {}
-    assert {"fit", "search_student", "distill", "keep_pareto", "quantize"} == set(rules.STEPS)
+    assert {"fit", "search_student", "distill", "keep_pareto", "quantize", "export"} == set(rules.STEPS)
 
 
 def test_the_package_imports_only_allowed_harness_modules():
