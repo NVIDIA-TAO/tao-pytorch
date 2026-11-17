@@ -3,7 +3,7 @@
 """Evaluate SigLIP2 embeddings with KHAI's shared retrieval scoring (cosine mAP, recall@1/5).
 
 Usage:
-    khai-op evaluate --model siglip2 --checkpoint model.safetensors --data rows.jsonl --images images/ --output out/
+    khai-op evaluate --model siglip2-pas --checkpoint model.safetensors --data rows.jsonl --images images/ --output out/
 """
 from pathlib import Path
 

@@ -1,10 +1,13 @@
 # Model configuration
 
-`khai_pytorch/config/` holds the model configurations: `common/` the shared
-building blocks and `models/<model>/` one folder per model. The package declares
-itself to tao-core through the `khai.config` entry point (`CONFIG` in
-`config/__init__.py`); `khai.core.cv.config`'s loader resolves recipes and
-overrides and `khai.core.cv.catalog.reader` reads the catalog entries. The
+`khai_pytorch/config/` holds the model configurations that have not moved to khai
+yet: `common/` the shared building blocks and `models/<model>/` one folder per model
+(dinov3, segformer, oneformer, mask-grounding-dino, siglip2). They are not published:
+khai reads only its built-in configuration — siglip2-pas, which moved to tao-khai's
+`khai/core/cv/config/models/siglip2_pas/` — so khai's catalog and the worker do not
+list these models, and only this repository's suites declare them (`CONFIG` in
+`config/__init__.py`, installed by `tests/conftest.py`). `khai.core.cv.config`'s
+loader resolves recipes and overrides and `khai.core.cv.catalog.reader` reads the catalog entries. The
 declaration mechanism, the loader and the resolution rule are documented in
 tao-khai's `khai/docs/core/cv-configuration.md`; this file describes the model
 side: the layout, the shared building blocks and the per-model packages.
@@ -254,7 +257,8 @@ split replacement semantics. `khai.core.cv.defaults` contains their implementati
 and remains the public import path.
 
 `khai.core.cv/config/models/loader.py` applies the resolution above over every
-`khai.config` declaration: each declared `models` package contributes one folder
+declaration (khai's built-in one, and `CONFIG` where this repository's suites install
+it): each declared `models` package contributes one folder
 per model, discovered lazily on first use — the folder name (`_` → `-`) is the
 model id, and the package must define `default_config.ExperimentConfig`
 (discovery fails otherwise, and a model id declared by two packages fails naming

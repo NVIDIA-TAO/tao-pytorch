@@ -40,12 +40,14 @@ def test_existing_worker_defaults_are_preserved(model_id):
 
 @pytest.mark.parametrize("model_id", (*MODELS, "siglip2", "siglip2-pas"))
 def test_all_models_share_the_typed_configuration_layout(model_id):
-    """Every model exposes one typed experiment with generated defaults/schema and a YAML recipe."""
+    """Every model exposes one typed experiment with generated defaults/schema and a YAML recipe
+    (siglip2-pas: khai's built-in models package; the others: this repository's)."""
     module = _module(model_id)
     assert issubclass(module.ExperimentConfig, BaseModel)
     assert model_schema(model_id) == module.ExperimentConfig.model_json_schema()
-    models_dir = next(directory for directory in config_dirs() if directory.name == "models")
-    directory = models_dir / model_id.replace("-", "_")
+    directory = Path(module.__file__).resolve().parent
+    assert directory.name == model_id.replace("-", "_")
+    assert directory.parent in config_dirs()
     expected = {
         "__init__.py",
         "default_config.py",

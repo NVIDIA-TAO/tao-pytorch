@@ -6,9 +6,10 @@ description: Use when running or debugging the model gear's PyTorch-side steps (
 # The model gear, PyTorch part
 
 The model gear turns the teacher into a model that meets the deployment limits: first the fit ladder (FP16, INT8,
-mixed precision, QKD), and when no rung fits, a student search with distillation. This package holds the rules of
-the steps whose ops run on PyTorch. The deployment steps (`check_deployment`, `measure_students`, `student_eval`,
-`compile`) are in the package `khai_deploy.gear`, in tao-deploy. A rule decides from numbers and metadata only.
+mixed precision, QKD), and when no rung fits, a student search with distillation. The rules of the steps whose ops
+run on PyTorch are khai's (tao-khai `khai/harness/cv/runner/gears/model_gear/`); this package holds those ops. The
+deployment steps (`check_deployment`, `measure_students`, `student_eval`, `compile`) are beside them in khai's
+`model_gear/deploy.py`. A rule decides from numbers and metadata only.
 
 ## Workflow
 

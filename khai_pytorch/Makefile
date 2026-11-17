@@ -1,4 +1,4 @@
-# khai-pytorch: the PyTorch part of the model gear — gear rules for the host, ops/packs for the model container.
+# khai-pytorch: the PyTorch part of the model gear — ops/packs for the model container (its rules are khai's).
 # tao-core is this repository's tao-core submodule (khai/tao-khai, pinned): TAO_CORE names it; its khai/
 # folder is the `khai` project. tao-data-services is a sibling checkout: TAO_DATA_SERVICES names it
 # (default ../../tao-data-services); its khai_data_services/ folder is the `khai-data-services` project.

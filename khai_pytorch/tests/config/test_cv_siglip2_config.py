@@ -5,13 +5,39 @@
 import subprocess
 import sys
 from copy import deepcopy
+from pathlib import Path
 
 import pytest
+import yaml
 from jsonschema import Draft202012Validator, ValidationError
 
 from khai.core.cv.config import load_model, model_schema
+from khai.core.cv.config.models import siglip2 as khai_siglip2
+from khai.core.cv.config.models.siglip2.default_config import (
+    ExperimentConfig as BuiltInSigLIP2Experiment,
+)
+from khai.core.cv.config.models.siglip2.model import SIGLIP2_VARIANTS as BUILT_IN_SIGLIP2_VARIANTS
+from khai_pytorch.config.models import siglip2
 from khai_pytorch.config.models.siglip2.default_config import ExperimentConfig
 from khai_pytorch.config.models.siglip2.model import SIGLIP2_VARIANTS
+
+
+def _packaged_yaml(package, name):
+    """One YAML file of a model configuration package, parsed (comments dropped)."""
+    return yaml.safe_load(Path(package.__file__).with_name(name).read_text(encoding="utf-8"))
+
+
+def test_khai_siglip2_copy_matches_this_repository():
+    """khai's built-in siglip2-pas extends khai's copy of siglip2's configuration
+    (``khai/core/cv/config/models/siglip2``, not enabled there), while the SigLIP2 pack's ops read
+    this repository's (the variants, the prompt bank, the mining settings): the sections, the
+    catalog entry and the recipe stay identical until siglip2's own configuration moves to khai."""
+    assert BuiltInSigLIP2Experiment.model_json_schema() == ExperimentConfig.model_json_schema()
+    assert [variant.model_dump(mode="json") for variant in BUILT_IN_SIGLIP2_VARIANTS] == [
+        variant.model_dump(mode="json") for variant in SIGLIP2_VARIANTS
+    ]
+    for name in ("catalog.yaml", "experiment.yaml"):
+        assert _packaged_yaml(khai_siglip2, name) == _packaged_yaml(siglip2, name), name
 
 
 @pytest.fixture

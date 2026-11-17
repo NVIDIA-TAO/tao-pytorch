@@ -23,7 +23,8 @@ Prompt config comes from core; retrieval-only hybrid mining skips prompt scoring
 Selection metadata lives in this repo's `config/models/*/catalog.yaml`. Python
 defaults, field descriptions, validation schemas and YAML recipes live in
 [`config/models/siglip2/`](../../../config/models/siglip2/)
-and `siglip2_pas/`, inheriting `config/common/common_config.py`. The worker
+(not published; siglip2-pas's live in tao-khai's `khai/core/cv/config/models/siglip2_pas/`),
+inheriting `config/common/common_config.py`. The worker
 consumes resolved dictionaries; it defines no competing settings classes or
 release list. The worker loader applies schema defaults inside supplied dataset
 entries as well as merging the model recipe.
@@ -97,8 +98,8 @@ inference/training; NaFlex retains the snapshot's patch masks and spatial shapes
 Use the standard operation CLI for DEFT-compatible jobs:
 
 ```bash
-khai-op selfcheck --model siglip2 --config config.json
-khai-op embed --model siglip2 --checkpoint model.safetensors   --data inputs.jsonl --images images/ --output embeddings/ --config config.json
+khai-op selfcheck --model siglip2-pas --config config.json
+khai-op embed --model siglip2-pas --checkpoint model.safetensors   --data inputs.jsonl --images images/ --output embeddings/ --config config.json
 ```
 
 `khai-op train`, `evaluate`, `analyze` and `mine` retain the shared component,
@@ -113,12 +114,14 @@ A `role: query` row with a `caption` is embedded from its caption (a text query)
 For complete YAML experiments, use the shared standalone entry point:
 
 ```bash
-python -m khai_pytorch.ops.models.siglip2.scripts.experiment train   --model siglip2 --config experiment.yaml --checkpoint model.safetensors --output training/
-python -m khai_pytorch.ops.models.siglip2.scripts.experiment evaluate   --model siglip2 --config experiment.yaml --checkpoint training/model.pth --output evaluation/
-python -m khai_pytorch.ops.models.siglip2.scripts.experiment inference   --model siglip2 --config experiment.yaml --checkpoint training/model.pth --output predictions/
+python -m khai_pytorch.ops.models.siglip2.scripts.experiment train   --model siglip2-pas --config experiment.yaml --checkpoint model.safetensors --output training/
+python -m khai_pytorch.ops.models.siglip2.scripts.experiment evaluate   --model siglip2-pas --config experiment.yaml --checkpoint training/model.pth --output evaluation/
+python -m khai_pytorch.ops.models.siglip2.scripts.experiment inference   --model siglip2-pas --config experiment.yaml --checkpoint training/model.pth --output predictions/
 ```
 
-`--model siglip2-pas` selects PAS defaults through the same entry point.
+`siglip2-pas` (the default) is khai's built-in model. `--model siglip2` selects the base SigLIP2
+defaults through the same entry point, but only where its configuration is declared (this
+repository's tests): base siglip2 is not a khai model until its configuration moves to khai.
 Standalone commands write local artifacts; they do not introduce new host-side
 DEFT task or model-gear contracts.
 
@@ -184,7 +187,7 @@ artifacts before combining them with this space.
 ## Export and limits
 
 ```bash
-khai-op export --model siglip2 --checkpoint training/model.pth --output export/ --config config.json   # the export flow
+khai-op export --model siglip2-pas --checkpoint training/model.pth --output export/ --config config.json   # the export flow
 python -m khai_pytorch.ops.models.siglip2.scripts.experiment export   --config experiment.yaml --checkpoint training/model.pth --output export/
 python -m khai_pytorch.ops.models.siglip2.scripts.experiment gen_trt_engine --config experiment.yaml
 ```

@@ -18,8 +18,9 @@ from khai_pytorch.ops.models.siglip2.utils.snapshot import release
 
 
 def main(argv: Sequence[str] | None = None) -> None:
-    """Download the ``--version`` snapshot to ``--output``; print the KHAI checkpoint (its weights file) and config."""
-    configuration = load_model("siglip2")
+    """Download the ``--version`` snapshot to ``--output``; print the KHAI checkpoint (its weights file) and config.
+    The default version is the recipe's of siglip2-pas, khai's built-in SigLIP2 model (siglip2 itself is not enabled)."""
+    configuration = load_model("siglip2-pas")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", default=configuration["model"]["variant"],
                         choices=sorted(variant.id for variant in SIGLIP2_VARIANTS))

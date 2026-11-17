@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 from khai.core.cv.config import load_model
+from khai.core.cv.config import common as built_in_common
+from khai.core.cv.config import models as built_in_models
 
 from khai.op.loader import model_manifests, pack_config, shared_sources
 from khai_pytorch.config import common as common_config
@@ -15,6 +17,8 @@ from khai_pytorch.ops.models.siglip2.scripts import setup
 
 MODELS_DIR = Path(model_configs.__file__).resolve().parent
 COMMON_DIR = Path(common_config.__file__).resolve().parent
+BUILT_IN_MODELS_DIR = Path(built_in_models.__file__).resolve().parent  # khai's: siglip2_pas
+BUILT_IN_COMMON_DIR = Path(built_in_common.__file__).resolve().parent
 
 
 def test_dataset_entries_inherit_schema_defaults_without_mutating_overrides():
@@ -55,8 +59,11 @@ def test_setup_default_tracks_the_core_recipe(tmp_path, monkeypatch, capsys):
     assert configured["model"]["variant"] == "siglip2-g-384"
 
 
-@pytest.mark.parametrize("source", [MODELS_DIR / "siglip2_pas/catalog.yaml", MODELS_DIR / "siglip2/default_config.py",
-                                    MODELS_DIR / "siglip2_pas/experiment.yaml", COMMON_DIR / "common_config.py"])
+@pytest.mark.parametrize("source", [BUILT_IN_MODELS_DIR / "siglip2_pas/catalog.yaml",
+                                    BUILT_IN_COMMON_DIR / "siglip2/default_config.py",
+                                    BUILT_IN_MODELS_DIR / "siglip2_pas/experiment.yaml",
+                                    BUILT_IN_COMMON_DIR / "common_config.py",
+                                    MODELS_DIR / "siglip2/default_config.py", COMMON_DIR / "common_config.py"])
 def test_metadata_and_configuration_are_in_the_binding_source_scope(source):
     """Bindings include shared defaults and recipes in their source identity."""
     assert any(source == path.resolve() or source.is_relative_to(path.resolve()) for path in shared_sources())

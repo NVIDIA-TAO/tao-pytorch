@@ -3,8 +3,8 @@
 """Gap analysis for SigLIP2: retrieval failures (wrong nearest neighbour, low AP) by identity and confused identity.
 
 Usage:
-    khai-op analyze --model siglip2 --checkpoint model.safetensors --data rows.jsonl --images images/ --output out/ \
-                    --values values.json
+    khai-op analyze --model siglip2-pas --checkpoint model.safetensors --data rows.jsonl --images images/ \
+                    --output out/ --values values.json
 """
 from pathlib import Path
 
