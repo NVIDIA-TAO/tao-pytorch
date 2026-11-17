@@ -50,14 +50,17 @@ class PredictOp(_ScoringOperation):
     operation, kind = Operation.PREDICT, ComponentKind.INFERENCER
 
     def execute(self, call: Invocation) -> dict[str, Any]:
-        """Predict on the proxy snapshot: the predictions, the gap analyzer's request and the provenance."""
+        """Predict on the proxy snapshot: the predictions, the gap analyzer's request and the provenance. The request's
+        context names the proxy snapshot itself (``snapshot``), so the analysis is staged with its images: a gap analysis
+        that looks at them (``astra_attribute``) reads them from it.
+        """
         binding, request = self.binding, call.request
         data, (records, predictions, assets, _) = self._run_on_dataset(call, Role.PROXY)
         options, extra = binding.spec.analysis_request(binding, data, records)
         analysis = {"schema_version": SCHEMA_VERSION, "task_profile": binding.profile, "records": records, **options,
                     "context": {"dataset_role": Role.PROXY, "checkpoint": request["checkpoint"],
                                 "dataset": data[0]["files"][data[0]["manifest"]], "predictions": predictions,
-                                "protocol": binding.spec.metric["protocol"], **extra}}
+                                "protocol": binding.spec.metric["protocol"], "snapshot": request["dataset"], **extra}}
         return {"schema_version": SCHEMA_VERSION, "analysis_request": analysis, "predictions": predictions, "assets": assets,
                 "provenance": self.provenance(call, Coverage(request["dataset"], Role.PROXY, len(data[1])))}
 
