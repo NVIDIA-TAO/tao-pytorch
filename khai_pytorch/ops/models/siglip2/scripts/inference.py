@@ -3,7 +3,7 @@
 """SigLIP2/PAS image/text inference components and the shared command line.
 
 Usage:
-    khai-op inference --model siglip2 --checkpoint model.safetensors --data rows.jsonl --images images/ --output out/
+    khai-op inference --model siglip2-pas --checkpoint model.safetensors --data rows.jsonl --images images/ --output out/
 """
 from collections.abc import Mapping, Sequence
 from contextlib import AbstractContextManager

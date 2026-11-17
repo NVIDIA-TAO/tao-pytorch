@@ -146,8 +146,11 @@ class RejectPasImports(importlib.abc.MetaPathFinder):
         if fullname.startswith('khai_pytorch.ops.models.siglip2_pas'):
             raise AssertionError(fullname)
 sys.meta_path.insert(0, RejectPasImports())
+from khai.core.cv.config import installed
 from khai.op.cli import main
-raise SystemExit(main(sys.argv[1:]))
+from khai_pytorch.config import CONFIG
+with installed(CONFIG):  # base siglip2 is not built into khai: this repository declares it
+    raise SystemExit(main(sys.argv[1:]))
 """
     output = tmp_path / "image-training"
     subprocess.run([sys.executable, "-c", script, "train", "--model", "siglip2", "--checkpoint",

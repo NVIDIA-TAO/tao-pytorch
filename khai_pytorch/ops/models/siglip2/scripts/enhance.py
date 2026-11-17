@@ -6,8 +6,8 @@ The normalized joint space is ``siglip2.<version>.image_text.v2``. PAS uses the
 same component; the checkpoint identity also determines embedding compatibility.
 
 Usage:
-    khai-op embed --model siglip2 --checkpoint model.safetensors --data rows.jsonl --images images/ --output out/
-    khai-op mine  --model siglip2 --checkpoint model.safetensors --data proxy.jsonl --images I \\
+    khai-op embed --model siglip2-pas --checkpoint model.safetensors --data rows.jsonl --images images/ --output out/
+    khai-op mine  --model siglip2-pas --checkpoint model.safetensors --data proxy.jsonl --images I \\
                   --pool pool.jsonl --pool-images P --output out/ --values values.json
 """
 import sys

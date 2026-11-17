@@ -160,9 +160,12 @@ class RejectOptionalImports(importlib.abc.MetaPathFinder):
 sys.meta_path.insert(0, RejectOptionalImports())
 with patch.object(Path, 'read_text', checked_read):
     importlib.import_module(sys.argv[1])
-from khai.core.cv.config import load_model
+from khai.core.cv.config import installed, load_model
 from khai.core.cv.defaults import load
-assert load_model('siglip2')['device'] == 'cuda'
+from khai_pytorch.config import CONFIG
+assert load_model('siglip2-pas')['device'] == 'cuda'  # khai's built-in model
+with installed(CONFIG):  # this repository's models are declared only where its suites need them
+    assert load_model('siglip2')['device'] == 'cuda'
 assert load()['planner']['selection']['k'] == 3
 """
     subprocess.run([sys.executable, "-c", script, module], check=True)

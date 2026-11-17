@@ -1,29 +1,29 @@
 # khai-pytorch
 
-The PyTorch part of the KHAI model gear: its gear (the model gear's step builders and ladder/NAS
-decisions for the host's workflow runner) and its ops (the `model` stack plug-in of the operation
-container — packs, trainers, objectives, methods and the built-in model packs). The model
-configurations and their catalog entries live in `config/` (published through the `khai.config`
-entry point).
+The PyTorch part of the KHAI model gear: its ops (the `model` stack plug-in of the operation
+container — packs, trainers, objectives, methods and the built-in model packs). The model gear's
+step builders and ladder/NAS decisions for the host's workflow runner are khai's own,
+`khai.harness.cv.runner.gears.model_gear` in tao-khai. The model
+configurations that have not moved to khai yet (dinov3, segformer, oneformer,
+mask-grounding-dino, siglip2) and their catalog entries live in `config/`; they are not published,
+so khai's catalog and the worker do not list them, and only this repository's suites declare them
+(`tests/conftest.py`). siglip2-pas, the one model khai supports, is khai's built-in configuration
+(`khai/core/cv/config/models/siglip2_pas/` in tao-khai); its pack stays in `ops/models/siglip2_pas/`.
 
-- `gear/` runs on the agent side: it may import `khai.core.cv`, its `config` and the allowed
-  `khai.harness.cv` modules; never `ops`, `khai.op`, another gear package, NumPy, PyTorch, PIL,
-  SciPy or cv2.
 - `ops/` runs in the PyTorch container: it may import `khai.core.cv`, `khai.op`, its `config` and —
-  on the pinned lines only — `khai_data_services.ops`; never `gear` or `khai.harness`.
+  on the pinned lines only — `khai_data_services.ops`; never `khai.harness` (the gear rules).
 - `config/` is shared contract code: it imports only `khai.core.cv` and plain libraries.
 
-`lint-imports` keeps all three contracts (see `pyproject.toml`); the exact `khai_data_services.ops`
+`lint-imports` keeps both contracts (see `pyproject.toml`); the exact `khai_data_services.ops`
 import lines are pinned by `tests/test_no_cross_gear_imports.py`.
 
 ```text
 khai_pytorch/
-├── config/              model configurations + catalog entries (khai.config "pytorch")
-├── gear/                steps + decisions (khai.gears "model_gear")
+├── config/              not-yet-moved model configurations + catalog entries (not published)
 ├── ops/                 plugin.py + packs/methods/models (khai.stacks "model")
 ├── skills/khai-model-gear/   SKILL.md + references/ops.yaml
 ├── docker/Dockerfile    the PyTorch container (khai-op ENTRYPOINT, KHAI_STACK=model,data)
-└── tests/               config/ gear/ ops/ integration/ + the cross-gear guard
+└── tests/               config/ gear/ (ops.yaml vs khai's builders) ops/ integration/ + the cross-gear guard
 ```
 
 tao-core is this repository's `tao-core` submodule, pinned to khai/tao-khai (`TAO_CORE`, default

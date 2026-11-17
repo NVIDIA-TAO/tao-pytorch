@@ -7,9 +7,9 @@ documentation, and license files. Preprocessing, model/loss code, checkpoint
 utilities, and operation scripts live in `siglip2/`. Base SigLIP2 does not import
 this package.
 
-Model selection metadata lives in `config/models/siglip2_pas/catalog.yaml`.
-Inherited defaults, schemas and its YAML recipe live in
-[`config/models/siglip2_pas/`](../../../config/models/siglip2_pas/).
+siglip2-pas is khai's built-in model: its selection metadata, inherited defaults,
+schemas and YAML recipe live in tao-khai's `khai/core/cv/config/models/siglip2_pas/`
+(`catalog.yaml`, `default_config.py`, `experiment.yaml`).
 Use `--model siglip2-pas` with `khai-op` or the shared experiment CLI:
 
 ```bash

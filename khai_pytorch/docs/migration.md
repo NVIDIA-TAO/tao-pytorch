@@ -6,10 +6,9 @@ imports the other. The code was moved and renamed from the repositories below; b
 | Folder | Holds | From |
 |---|---|---|
 | `config/` | The six model configurations, their catalog entries and building blocks; the tunable ranges | khai-core `cv/config/models/`, `cv/config/common/`, `cv/catalog/models/`; HPO branch khai-core `cf52c8a` |
-| `gear/` | The model gear's steps and decisions (agent side) | khai-harness `cv/runner/gears/model_gear/` |
 | `ops/` | Model packs, trainers, objectives, distillation, NAS, quantization, measurement, the evaluator, the data module and the pack script commands (op side) | khai-cv `models/`, `model_gear/` (without compile), `core/lightning/`, `core/base.py`, `core/checkpoints.py`, `core/scripts.py`, the trainer, inferencer, exporter, evaluator and data components; HPO branch khai-cv `e703b8a` |
 | `skills/khai-model-gear/` | The gear's skill and its list of ops | new |
-| `tests/config/`, `tests/gear/`, `tests/ops/` | The tests of the three parts | the same repositories' tests |
+| `tests/config/`, `tests/gear/test_ops_yaml.py`, `tests/ops/` | The configurations' tests, ops.yaml against khai's model gear builders, the ops' tests | the same repositories' tests |
 | `docker/` | The PyTorch op image | khai-cv `Dockerfile`, on the PyTorch base |
 
 Sources: khai-cv `120c0ee`, khai-harness `9be804b`, khai-core `e01007e`.
@@ -19,11 +18,13 @@ Sources: khai-cv `120c0ee`, khai-harness `9be804b`, khai-core `e01007e`.
 | Before | Now |
 |---|---|
 | `khai_cv` modules of this gear | `khai_pytorch.ops` |
-| The gear's folder under `khai_harness.cv.runner.gears` | `khai_pytorch.gear` |
 | Shared code: `khai_core.cv`, `khai_harness.cv`, the op service of `khai_cv` | `khai.core.cv`, `khai.harness.cv`, `khai.op` (the `khai` distribution in tao-core) |
 
-The distribution is `khai-pytorch`. It is found through entry points: `khai.gears` (agent side),
-`khai.stacks` (op side), `khai.config` (the model configurations).
+The distribution is `khai-pytorch`. It is found through the `khai.stacks` entry point (op side). The
+model gear's steps and decisions, once `khai_pytorch.gear`, moved back to khai
+(`khai.harness.cv.runner.gears.model_gear`), so the host needs no install of this repository. Its
+model configurations are not published: siglip2-pas moved to khai's built-in configuration, and the
+others stay unpublished until they move too.
 
 ## Notes
 
