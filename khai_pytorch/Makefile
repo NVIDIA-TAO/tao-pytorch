@@ -22,7 +22,7 @@ dev-ops:
 	@test -d $(DATA) || { echo 'TAO_DATA_SERVICES is not a checkout of tao-data-services (default ../../tao-data-services)'; exit 1; }
 	uv venv --python 3.12 .venv-ops
 	uv pip install --python .venv-ops/bin/python -e "$(KHAI)[op]" -e "$(DATA)[ops]" -e ".[ops]" \
-		pytest ">=8,<10" pytest-cov ">=5,<8"
+		"pytest>=8,<10" "pytest-cov>=5,<8"
 
 test:
 	.venv/bin/python -m pytest tests/gear tests/config tests/test_no_cross_gear_imports.py
