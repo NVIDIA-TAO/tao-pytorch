@@ -58,7 +58,11 @@ def test_defaults_and_independent_model_registration(manifest, catalog_manifests
         Draft202012Validator.check_schema(value["config_schema"])
         Draft202012Validator(value["config_schema"]).validate(value["defaults"])
     assert manifest["defaults"]["model"]["text_max_length"] == 64
-    assert manifest["defaults"]["model"]["lora"] is None
+    assert manifest["defaults"]["model"]["lora"] == {  # the catalog checkpoint's (TAO PAS v2.0) adapters
+        "vision": {"rank": 64, "alpha": 128.0},
+        "text": {"rank": 64, "alpha": 128.0},
+    }
+    assert image["defaults"]["model"]["lora"] is None  # plain SigLIP2 reads no adapters
     assert manifest["defaults"]["train"]["siglip_loss_mask_mode"] == "attribute_plus_accessory_match_positive"
     assert ExperimentConfig().model_dump(mode="json")["train"]["siglip_loss_mask_mode"] == "none"
     assert (
