@@ -3,6 +3,7 @@
 """The core Trainer on PyTorch Lightning: epoch-boundary resume, cancellation, tracking and launch relay, with a toy
 pack on CPU (and on a GPU when one is present)."""
 import json
+from pathlib import Path
 
 import pytest
 
@@ -15,6 +16,7 @@ from khai_pytorch.ops.components.trainer import Trainer
 from khai_pytorch.ops.components.trainer import TrainingJob
 from khai_pytorch.ops.lightning import loggers
 from khai_pytorch.ops.lightning.launch import RelayProgress, read_relay
+from khai_pytorch.ops.lightning.training import FileCheckpointIO
 from khai.op.progress import Cancelled, Pace, Progress, Update, active
 
 MANIFEST = {"id": "toy", "tasks": ["segmentation.referring.v1"]}
@@ -109,6 +111,44 @@ def test_resume_refuses_a_missing_file_and_another_models_state(tmp_path):
     with pytest.raises(ValueError, match="toy's, not other's"):
         train(other, tmp_path / "other", epochs=2)
     assert not (tmp_path / "other/model.pth").exists()
+
+
+class MomentumTrainer(ToyTrainer):
+    """A trainer whose optimizer keeps state (a momentum buffer per parameter), kept for the test to inspect."""
+    optimizers = []
+
+    def build_optimizer(self):
+        self.optimizers.append(torch.optim.SGD(self.model.parameters(), lr=0.01, momentum=0.9))
+        return self.optimizers[-1]
+
+
+class MomentumPack(ToyPack):
+    trainer_class = MomentumTrainer
+
+
+def test_the_optimizer_state_is_saved_for_resume_and_dropped_when_training_ends(tmp_path):
+    pack = MomentumPack(MANIFEST, ".", {"seed": 3})
+    pack.model = torch.nn.Linear(2, 1)
+    train(pack, tmp_path, epochs=2)
+    saved = torch.load(tmp_path / "resume.ckpt", weights_only=False)["optimizer_states"][0]["state"]
+    assert saved and all("momentum_buffer" in state for state in saved.values())
+    assert not MomentumTrainer.optimizers[-1].state    # nothing left for Lightning's teardown to copy to the host
+    assert sorted(path.name for path in tmp_path.iterdir() if "partial" in path.name) == []
+
+
+def test_a_checkpoint_is_written_straight_to_its_file_and_a_failed_write_keeps_the_last_one(tmp_path, monkeypatch):
+    target = tmp_path / "out/resume.ckpt"
+    FileCheckpointIO().save_checkpoint({"weights": torch.ones(2)}, target)
+
+    def failing(value, path):
+        Path(path).write_bytes(b"partial")
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(torch, "save", failing)
+    with pytest.raises(OSError, match="No space"):
+        FileCheckpointIO().save_checkpoint({"weights": torch.zeros(2)}, target)
+    assert [path.name for path in target.parent.iterdir()] == ["resume.ckpt"]
+    torch.testing.assert_close(torch.load(target, weights_only=True)["weights"], torch.ones(2))
 
 
 def test_progress_lines_carry_the_running_loss_and_cancel_through_the_job_progress(tmp_path):
