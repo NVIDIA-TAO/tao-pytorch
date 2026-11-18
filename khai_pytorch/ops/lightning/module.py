@@ -126,6 +126,13 @@ class KhaiLightningModule(pl.LightningModule):
             self.log_dict({"train/epoch_loss": loss, **{f"val/{name}": float(value) for name, value in metrics.items()}},
                           on_step=False, on_epoch=True, rank_zero_only=True)
 
+    def on_train_end(self) -> None:
+        """Drop the optimizer state once training ended (``resume.ckpt`` holds it): Lightning's teardown would copy it
+        to host RAM, twice the weights' size with Adam.
+        """
+        for optimizer in self.trainer.optimizers:
+            optimizer.state.clear()
+
     def write_records(self) -> None:
         """``training.json``: one record per finished epoch."""
         atomic_json(self.output / TRAINING_LOG, self.records)
