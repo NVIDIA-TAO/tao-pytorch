@@ -16,6 +16,7 @@ from khai.op.flows import open_pack
 from khai.op.loader import discover, load_manifest, pack_config
 from khai_pytorch.ops.components.trainer import TrainingJob
 from khai.op.progress import Cancelled, Pace, Progress, active
+from khai.op.vectors import unit
 from khai_pytorch.ops.models.siglip2.dataloader.dataset import canonicalize_caption
 from khai_pytorch.ops.models.siglip2.pack import SigLIP2Pack
 from khai_pytorch.ops.models.siglip2_pas.pack import SigLIP2PasPack
@@ -58,6 +59,32 @@ def test_annotation_free_predictions_and_template_components(pack, rows, tmp_pat
     assert pack.gap_analyzer is not None
     assert pack.data_enhancer.embedding_space().endswith(".image_text.v2")
     np.testing.assert_array_equal(pack.data_enhancer.embed_one({"text": "red shirt"}, tmp_path), text)
+
+
+def test_embed_encodes_each_image_and_text_once_in_loader_batches(pack, rows, tmp_path, monkeypatch):
+    Image.new("RGB", (20, 6), "green").save(tmp_path / rows[1]["file_name"])   # NaFlex batches mixed shapes
+    pool = [{"sample_id": f"{row['sample_id']}.{caption}", "file_name": row["file_name"], "caption": f"shirt {caption}"}
+            for caption in range(3) for row in rows]                             # three caption rows per image
+    queries = [{"sample_id": "q1", "text": "red shirt"}, {"sample_id": "q2", "text": "blue shirt"},
+               {"sample_id": "q3", "file_name": rows[0]["file_name"], "caption": "red shirt", "role": "query"}]
+    pack.config["inference"].update(batch_size=2, num_workers=2)
+    batches = []
+    for name in ("encode_image", "encode_text"):
+        def encode(inputs, name=name, encode=getattr(pack.model, name)):
+            batches.append((name, len(next(iter(inputs.values())))))
+            return encode(inputs)
+        monkeypatch.setattr(pack.model, name, encode)
+    vectors = pack.data_enhancer.embed(pool + queries, tmp_path)
+    assert batches == [("encode_image", 2), ("encode_image", 2), ("encode_image", 1), ("encode_text", 2)]
+    assert list(vectors) == [row["sample_id"] for row in pool + queries]
+    for row in pool + queries:                                                   # the vectors of one row at a time
+        np.testing.assert_allclose(vectors[row["sample_id"]], unit(pack.data_enhancer.embed_one(row, tmp_path)),
+                                   atol=1e-6)
+    (tmp_path / "cancel").touch()
+    batches.clear()
+    with active(Progress(tmp_path, Pace(every_s=0, poll_s=0))), pytest.raises(Cancelled):
+        pack.data_enhancer.embed(pool, tmp_path)
+    assert batches == []
 
 
 def test_shared_retrieval_scoring_preserves_identity_relevance(pack, rows, tmp_path):
