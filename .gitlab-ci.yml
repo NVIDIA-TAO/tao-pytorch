@@ -1,8 +1,6 @@
 # =============================================================================
 # tao-pytorch - DEVELOP pipeline, GitLab side
 # =============================================================================
-# Runs for merge requests into khai, and for a manual run on khai; no pipeline
-# is created for any other branch.
 # 1. mr-format-check: MR title and size checks from gitlab-library (merge
 #    request pipelines only).
 # 2. jenkins-develop: trigger_jenkins starts the Jenkins job tao-pytorch-khai-develop,
@@ -15,11 +13,6 @@
 # of this project (Settings > CI/CD > Variables):
 # https://prod.blsm.nvidia.com/ssa/vrdc-khai-dev-ci/job/tao-pytorch-khai-develop/
 # =============================================================================
-
-workflow:
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "khai"'
-    - if: '$CI_PIPELINE_SOURCE == "web" && $CI_COMMIT_BRANCH == "khai"'
 
 include:
   - project: 'khai/infrastructure/gitlab-library'
