@@ -11,7 +11,8 @@ Usage:
                   --pool pool.jsonl --pool-images P --output out/ --values values.json
 """
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from itertools import groupby
 from pathlib import Path
 from typing import Any
 
@@ -29,7 +30,9 @@ from khai_data_services.ops.components.data_enhancer import DataEnhancer
 from khai_data_services.ops.components.data_enhancer import MiningRequest
 from khai_pytorch.ops.scripts import operation_cli
 from khai_pytorch.ops.models.siglip2.dataloader.dataset import query_text
+from khai_pytorch.ops.models.siglip2.dataloader.experiments import PairDataset
 from khai_pytorch.ops.models.siglip2.scripts.mining import SigLIP2Miner, SigLIP2MiningEncoder, TextQuery
+from khai_pytorch.ops.models.siglip2.scripts.retrieval import encoded_batches
 from khai_pytorch.ops.models.siglip2.utils.mining_scoring import PasPromptScorer
 
 PACK = Path(__file__).resolve().parents[1]
@@ -48,6 +51,20 @@ class SigLIP2DataEnhancer(DataEnhancer):
     def embed_one(self, row: Mapping[str, Any], image_root: str | Path) -> Any:
         """One row's embedding from the pack's inferencer."""
         return self.pack.predict(row, image_root)["embedding"]
+
+    def embed_key(self, row: Mapping[str, Any]) -> tuple[str, Any]:
+        """A row's vector depends only on its image (``file_name``) or its query text: rows of one share it."""
+        text = query_text(row)
+        return ("image", row.get("file_name")) if text is None else ("text", text)
+
+    def embed_many(self, rows: Sequence[Mapping[str, Any]], image_root: str | Path) -> Iterator[Any]:
+        """The rows' embeddings in loader batches (``inference.batch_size``; ``inference.num_workers`` load and
+        preprocess them in parallel), image and text rows apart, in row order.
+        """
+        for _, group in groupby(rows, key=lambda row: query_text(row) is None):
+            dataset = PairDataset(list(group), Path(image_root))
+            for batch in encoded_batches(self.pack, dataset, self.config["inference"]):
+                yield from batch.numpy()
 
     def _mining_sample(self, row: Mapping[str, Any], root: str | Path) -> ImageSample:
         """Bind a row to staged files and explicit acquisition identities."""
