@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 """Batched image/text inference and paired-caption or PAS retrieval evaluation."""
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from typing import Any
 
 import torch
@@ -13,21 +13,27 @@ from khai_pytorch.ops.models.siglip2.utils.experiment import required_path
 from khai_pytorch.ops.models.siglip2.utils.tensors import concatenate_inputs
 
 
-def encode_rows(pack: Any, dataset: PairDataset, options: dict[str, Any]) -> torch.Tensor:
-    """Encode a nonempty image or text dataset with the configured loader settings."""
-    if not dataset.rows:
-        raise ValueError("Embedding inputs must not be empty")
+def encoded_batches(pack: Any, dataset: PairDataset, options: dict[str, Any]) -> Iterator[torch.Tensor]:
+    """Encode an image or text dataset with the configured loader settings (``batch_size``, ``num_workers``): one
+    float32 CPU tensor per batch, in row order.
+    """
     pack.data.processor
     pack.model.eval()
     loader = DataLoader(pack.data.dataset(dataset.rows, dataset.image_root), batch_size=options["batch_size"],
                         num_workers=options["num_workers"], collate_fn=concatenate_inputs,
                         pin_memory=pack.config["dataset"]["pin_memory"])
-    parts = []
-    with torch.inference_mode():
-        for batch in loader:
+    for batch in loader:
+        with torch.inference_mode():
             encoded = pack.model.encode_image(batch) if "pixel_values" in batch else pack.model.encode_text(batch)
-            parts.append(encoded.float().cpu())
-    return torch.cat(parts)
+            encoded = encoded.float().cpu()
+        yield encoded
+
+
+def encode_rows(pack: Any, dataset: PairDataset, options: dict[str, Any]) -> torch.Tensor:
+    """Encode a nonempty image or text dataset with the configured loader settings."""
+    if not dataset.rows:
+        raise ValueError("Embedding inputs must not be empty")
+    return torch.cat(list(encoded_batches(pack, dataset, options)))
 
 
 def embeddings(pack: Any, dataset: PairDataset, options: dict[str, Any]) -> tuple[torch.Tensor, torch.Tensor, list[dict]]:
