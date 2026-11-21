@@ -128,10 +128,12 @@ class KhaiLightningModule(pl.LightningModule):
 
     def on_train_end(self) -> None:
         """Drop the optimizer state once training ended (``resume.ckpt`` holds it): Lightning's teardown would copy it
-        to host RAM, twice the weights' size with Adam.
+        to host RAM, twice the weights' size with Adam. Stop the training loader's workers too: Lightning ends an epoch
+        by its batch count, so they live until its teardown, which first copies the model to host RAM beside them.
         """
         for optimizer in self.trainer.optimizers:
             optimizer.state.clear()
+        self.trainer.fit_loop.teardown()
 
     def write_records(self) -> None:
         """``training.json``: one record per finished epoch."""

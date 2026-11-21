@@ -21,6 +21,7 @@ from khai_pytorch.ops.models.siglip2.dataloader.dataset import canonicalize_capt
 from khai_pytorch.ops.models.siglip2.pack import SigLIP2Pack
 from khai_pytorch.ops.models.siglip2_pas.pack import SigLIP2PasPack
 from khai_pytorch.ops.models.siglip2.scripts.train import SigLIP2Trainer
+from support import resolved
 from siglip2_support import legacy_checkpoint, single_thread, staged_model  # noqa: F401
 
 
@@ -91,8 +92,10 @@ def test_shared_retrieval_scoring_preserves_identity_relevance(pack, rows, tmp_p
     queries = [{"sample_id": "q", "text": "red shirt", "identity": "red", "role": "query"},
                {"sample_id": "r", "file_name": rows[0]["file_name"], "identity": "red", "role": "gallery"},
                {"sample_id": "b", "file_name": rows[1]["file_name"], "identity": "blue", "role": "gallery"}]
+    pack.resolved = resolved()  # the decision values a Job carries (scoring.retrieval)
     result = pack.evaluator.evaluate(queries, tmp_path)
-    expected = pack.evaluator.task.score_all(queries, pack.evaluator.predictions(queries, tmp_path))
+    expected = pack.evaluator.task.score_all(queries, pack.evaluator.predictions(queries, tmp_path),
+                                             pack.evaluator.scoring_context(tmp_path))
     assert result["measurements"] == expected
     assert set(result["metrics"]) == {"retrieval_map", "recall_at_1", "recall_at_5"}
     assert result["measurements"][0]["evaluable"]

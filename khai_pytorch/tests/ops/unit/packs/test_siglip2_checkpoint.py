@@ -16,8 +16,11 @@ from khai_pytorch.ops.models.siglip2.utils.lora import merge_lora
 
 
 def validated_lora(values):
-    """Validate adapter configuration through the normal catalog loader."""
-    return pack_config(model_manifests()["siglip2_pas"], {"model": {"lora": values}})["model"]["lora"]
+    """Validate adapter configuration through the normal catalog loader, over defaults without adapters (the
+    PAS defaults carry the catalog checkpoint's, which would fill in what ``values`` leaves out)."""
+    manifest = model_manifests()["siglip2_pas"]
+    manifest["defaults"]["model"]["lora"] = None
+    return pack_config(manifest, {"model": {"lora": values}})["model"]["lora"]
 
 
 def test_legacy_lora_embeddings_and_logits_match_unmerged_forward(staged_model, legacy_checkpoint):

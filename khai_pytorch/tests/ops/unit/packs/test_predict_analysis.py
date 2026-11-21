@@ -13,6 +13,7 @@ from khai.op.datasets import DatasetKind
 from khai.op.jobs.jobs import JobArtifacts, JobContext, bind
 from khai_data_services.ops.services import snapshot_dataset
 from khai_pytorch.ops.operations import PredictOp
+from support import resolved
 from siglip2_support import single_thread, staged_model  # noqa: F401
 
 FORMAT = "retrieval.identities"
@@ -37,7 +38,7 @@ def test_the_analysis_request_names_the_proxy_snapshot_and_trace_depth_ranks_eac
     workspace = tmp_path / "workspace"
     workspace.mkdir()
 
-    analysis = component.invoke_with_context(request, JobContext(artifacts, workspace))["analysis_request"]
+    analysis = component.invoke_with_context(request, JobContext(artifacts, workspace, resolved=resolved()))["analysis_request"]
 
     assert analysis["context"]["snapshot"] == proxy
     ranked = [record["measurement"] for record in analysis["records"] if "top_ids" in record["measurement"]]
