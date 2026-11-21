@@ -28,8 +28,11 @@ class RejectModelImports(importlib.abc.MetaPathFinder):
             raise AssertionError(fullname)
 sys.meta_path.insert(0, RejectModelImports())
 from khai_pytorch.ops.pack import ModelPack
+from khai.core.cv.config import installed
 from khai.op.cli import main
-raise SystemExit(main(['list']))
+from khai_pytorch.config import CONFIG
+with installed(CONFIG):  # base siglip2 is not built into khai: this repository declares it
+    raise SystemExit(main(['list']))
 """
     result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=True)
     models = {item["id"] for item in json.loads(result.stdout)}

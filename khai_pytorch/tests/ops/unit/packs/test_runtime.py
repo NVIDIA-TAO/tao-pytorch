@@ -129,7 +129,8 @@ class ImageCheckTests(unittest.TestCase):
     def test_check_reports_the_runtime_the_gpu_and_every_model(self):
         """``khai-op check``: a JSON array of CheckResult (WorkerService adds them to the PreflightReport), each failed
         check with remediation; exit 0 ready, 40 not ready."""
-        completed = subprocess.run([sys.executable, "-m", "khai.op.cli", "check"], capture_output=True, text=True)
+        declared = Path(__file__).resolve().parents[2] / "declared.py"
+        completed = subprocess.run([sys.executable, declared, "khai.op.cli", "check"], capture_output=True, text=True)
         checks = [CheckResult.parse(check) for check in json.loads(completed.stdout)]
         names = [check.name for check in checks]
         self.assertEqual(names[:2], ["runtime", "device.cuda"])

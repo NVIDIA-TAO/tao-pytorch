@@ -123,8 +123,16 @@ def test_lora_training_checkpoint_merges_and_reloads(staged_model, tmp_path):
 
 
 @pytest.mark.integration
-def test_two_cpu_ranks_train_uneven_global_batch(staged_model, tmp_path):
+def test_two_cpu_ranks_train_uneven_global_batch(staged_model, tmp_path, monkeypatch):
     """The real torchrun entry point completes Gloo training and publishes one portable checkpoint."""
+    command, declared = launch_script.command, Path(__file__).resolve().parents[2] / 'declared.py'
+
+    def declared_ranks(*args):  # base siglip2 is not built into khai: the ranks declare this repository's models
+        line = command(*args)
+        line[line.index(launch_script.RANK_MODULE) - 1] = str(declared)   # in place of -m
+        return line
+
+    monkeypatch.setattr(launch_script, 'command', declared_ranks)
     config = experiment_config(staged_model)
     config['train'].update(num_gpus=2, gpu_ids=[0, 1], num_epochs=1)
     rows = []

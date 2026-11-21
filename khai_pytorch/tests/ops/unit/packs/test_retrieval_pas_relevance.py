@@ -11,6 +11,10 @@ import unittest
 import numpy as np
 
 from khai.op import tasks
+from khai.op.components import ScoringContext
+from support import resolved
+
+SCORED = ScoringContext(resolved=resolved())  # the decision values a Job carries (scoring.retrieval)
 
 GALLERY = [
     # identity, attributes, accessories, embedding
@@ -46,7 +50,7 @@ class PasRelevanceTests(unittest.TestCase):
 
     def test_a_query_is_scored_against_the_images_its_pas_metadata_matches(self):
         rows, predictions = pas_rows()
-        measurements = self.retrieval.score_all(rows, predictions)
+        measurements = self.retrieval.score_all(rows, predictions, SCORED)
         q0, q1 = measurements[3], measurements[4]
         # q0 names attribute 1 and accessory 5: only g0 qualifies (g1 shares its identity but lacks accessory 5).
         # Ranking by cosine: g1, g0, g2 -> the only relevant image is second.
@@ -60,14 +64,14 @@ class PasRelevanceTests(unittest.TestCase):
 
     def test_the_metrics_average_the_pas_scored_queries(self):
         rows, predictions = pas_rows()
-        metrics = self.retrieval.metrics(self.retrieval.score_all(rows, predictions))
+        metrics = self.retrieval.metrics(self.retrieval.score_all(rows, predictions, SCORED))
         self.assertAlmostEqual(metrics["retrieval_map"], np.mean([0.5, 1.0]))
         self.assertAlmostEqual(metrics["recall_at_1"], 0.5)
 
     def test_a_query_without_pas_metadata_keeps_the_identity_rule(self):
         rows, predictions = pas_rows()
         del rows[3]["text_attr_values"]  # q0 carries no PAS metadata: its relevant image is g1 (identity "x")
-        measurements = self.retrieval.score_all(rows, predictions)
+        measurements = self.retrieval.score_all(rows, predictions, SCORED)
         self.assertAlmostEqual(measurements[3]["average_precision"], 1.0)
         self.assertTrue(measurements[3]["recall_at_1"])
 
