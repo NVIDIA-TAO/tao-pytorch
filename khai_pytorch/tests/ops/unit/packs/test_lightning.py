@@ -3,12 +3,13 @@
 """The core Trainer on PyTorch Lightning: epoch-boundary resume, cancellation, tracking and launch relay, with a toy
 pack on CPU (and on a GPU when one is present)."""
 import json
+import multiprocessing
 from pathlib import Path
 
 import pytest
 
 torch = pytest.importorskip("torch")
-pytest.importorskip("pytorch_lightning")
+pl = pytest.importorskip("pytorch_lightning")
 
 from khai_pytorch.ops.components.data_module import DataModule
 from khai_pytorch.ops.pack import ModelPack
@@ -134,6 +135,32 @@ def test_the_optimizer_state_is_saved_for_resume_and_dropped_when_training_ends(
     assert saved and all("momentum_buffer" in state for state in saved.values())
     assert not MomentumTrainer.optimizers[-1].state    # nothing left for Lightning's teardown to copy to the host
     assert sorted(path.name for path in tmp_path.iterdir() if "partial" in path.name) == []
+
+
+class WorkerTrainer(ToyTrainer):
+    """A trainer whose batches come from two loader worker processes."""
+
+    def train_dataloader(self, job, epoch):
+        dataset = self.pack.data.training_dataset(job.rows, job.image_root)
+        return torch.utils.data.DataLoader(dataset, batch_size=2, num_workers=2, collate_fn=self.pack.data.collate)
+
+
+class WorkerPack(ToyPack):
+    trainer_class = WorkerTrainer
+
+
+def test_the_loader_workers_stop_before_the_teardown_copies_the_model_to_the_host(tmp_path, monkeypatch):
+    teardown, alive = pl.strategies.Strategy.teardown, []
+
+    def counted(strategy):
+        alive.append(len(multiprocessing.active_children()))
+        teardown(strategy)
+
+    monkeypatch.setattr(pl.strategies.Strategy, "teardown", counted)
+    pack = WorkerPack(MANIFEST, ".", {"seed": 3})
+    pack.model = torch.nn.Linear(2, 1)
+    train(pack, tmp_path, epochs=2)
+    assert alive == [0]
 
 
 def test_a_checkpoint_is_written_straight_to_its_file_and_a_failed_write_keeps_the_last_one(tmp_path, monkeypatch):

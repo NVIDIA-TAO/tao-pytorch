@@ -33,7 +33,8 @@ class StagedModel:
         return load_model("siglip2-pas", {
             "device": "cpu", "model": {"variant": self.version, "snapshot": str(self.root),
                 "image_size": 8, "text_max_length": 8, "canonicalize_text": True,
-                "freeze_vision_encoder": True},
+                "freeze_vision_encoder": True, "lora": None},
+            "task_options": {"trace_depth": 0},
             "dataset": {"train": {"batch_size": 2, "num_workers": 0}, "val": {"num_workers": 0}},
             "train": {"num_epochs": 2, "seed": 7, "accumulation_steps": 2,
                 "siglip_loss_mask_mode": "attribute_match_ignore", "grad_clip_norm": 1.0,
