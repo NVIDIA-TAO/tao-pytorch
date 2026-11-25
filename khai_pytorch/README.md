@@ -31,11 +31,13 @@ tao-core is this repository's `tao-core` submodule, pinned to khai/tao-khai (`TA
 sibling checkout (`TAO_DATA_SERVICES`, default `../../tao-data-services`).
 
 ```bash
-make dev      # editable khai[op] from $(TAO_CORE) plus this project (.venv)
-make dev-ops  # the ops environment .venv-ops (khai[op], khai-data-services[ops], .[ops])
-make test     # pytest tests/gear + tests/config + the cross-gear guard
-make test-ops # pytest tests/ops in .venv-ops
-make lint     # lint-imports
-make wheels   # build dist/*.whl for the image (this repo, khai, khai-data-services)
-make image    # docker build khai-pytorch:dev from the wheels (needs Docker)
+make dev          # editable khai[op] from $(TAO_CORE) plus this project (.venv)
+make dev-ops      # the ops environment .venv-ops (khai[op], khai-data-services[ops], .[ops])
+make test         # pytest tests/gear + tests/config + the cross-gear guard
+make test-ops     # pytest tests/ops in .venv-ops
+make lint         # lint-imports
+make wheels       # build dist/*.whl in place (this repo, khai, khai-data-services),
+                  # with uv or else python3.12 and pip
+make image        # docker build khai-pytorch:dev from the wheels, then image-check it (needs Docker)
+make image-check  # every module of the image must import in it (KHAI_PYTORCH_IMAGE, default khai-pytorch:dev)
 ```
