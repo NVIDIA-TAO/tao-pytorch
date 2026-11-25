@@ -4,15 +4,17 @@
 ``ModelPack`` (``khai.op.plugins``' dispatch table points at them).
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
+
+import numpy as np
 
 from khai.core.cv.loading import load
 from khai.core.cv.validation import atomic_json
 from khai_pytorch.ops.pack import ModelPack
 from khai.op.components.data import read_rows, write_jsonl
-from khai.op.flows import EXPORT_METADATA, MEASUREMENTS, PREDICTIONS, checkpoint_inside, require
+from khai.op.flows import EMBEDDINGS, EXPORT_METADATA, MEASUREMENTS, PREDICTIONS, checkpoint_inside, require
 from khai_pytorch.ops.components.trainer import TrainingJob
 from khai.op import tasks
 
@@ -29,12 +31,32 @@ def predict(pack: ModelPack, job: Job, output: Path) -> dict[str, Any]:
 
 
 def evaluate(pack: ModelPack, job: Job, output: Path) -> dict[str, Any]:
-    """Per-sample measurements and the task's metrics."""
+    """Per-sample measurements and the task's metrics; when the predictions are embeddings, also each row's unit
+    vector (``embeddings``, in row order), so the dataset's analysis and mining need not encode it again.
+    """
     require(job, "dataset")
     rows = read_rows(job["dataset"]["manifest"])
     evaluation = pack.evaluator.evaluate(rows, job["dataset"]["images"])
     atomic_json(output / MEASUREMENTS, evaluation["measurements"])
-    return {"measurements": MEASUREMENTS, "metrics": evaluation["metrics"]}
+    result = {"measurements": MEASUREMENTS, "metrics": evaluation["metrics"]}
+    vectors = _unit_embeddings(evaluation["predictions"])
+    if vectors is not None:
+        np.save(output / EMBEDDINGS, vectors, allow_pickle=False)
+        result["embeddings"] = EMBEDDINGS
+    return result
+
+
+def _unit_embeddings(predictions: Sequence[Any]) -> np.ndarray | None:
+    """The predictions' ``embedding`` vectors at unit length (float32, one row each), or None unless every prediction
+    is an embedding.
+    """
+    if not predictions or not all(isinstance(p, Mapping) and "embedding" in p for p in predictions):
+        return None
+    vectors = np.stack([np.asarray(p["embedding"], dtype=np.float64) for p in predictions])
+    norms = np.linalg.norm(vectors, axis=1, keepdims=True)
+    if not np.isfinite(vectors).all() or np.any(norms == 0):
+        raise ValueError("Embeddings must be finite nonzero vectors")
+    return (vectors / norms).astype(np.float32)
 
 
 def train(pack: ModelPack, job: Job, output: Path) -> dict[str, Any]:

@@ -73,6 +73,9 @@ class Evaluator(Component):
         return values
 
     def evaluate(self, rows: Sequence[Row], image_root: str | Path) -> dict[str, Any]:
-        """``{"measurements": [...], "metrics": {...}}`` for ``rows``."""
-        measurements = self.measure(rows, image_root)
-        return {"measurements": measurements, "metrics": self.metrics(measurements)}
+        """``{"measurements": [...], "metrics": {...}, "predictions": [...]}`` for ``rows`` (``predictions``: the
+        model's, one per row, in row order).
+        """
+        predictions = self.predictions(rows, image_root)
+        measurements = self.measure(rows, image_root, predictions)
+        return {"measurements": measurements, "metrics": self.metrics(measurements), "predictions": predictions}

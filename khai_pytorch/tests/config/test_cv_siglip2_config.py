@@ -63,7 +63,7 @@ def test_defaults_and_independent_model_registration(manifest, catalog_manifests
         "text": {"rank": 64, "alpha": 128.0},
     }
     assert image["defaults"]["model"]["lora"] is None  # plain SigLIP2 reads no adapters
-    assert manifest["defaults"]["train"]["siglip_loss_mask_mode"] == "attribute_plus_accessory_match_positive"
+    assert manifest["defaults"]["train"]["siglip_loss_mask_mode"] == "attribute_plus_accessory_match_ignore"  # TAO's
     assert ExperimentConfig().model_dump(mode="json")["train"]["siglip_loss_mask_mode"] == "none"
     assert (
         image["config_schema"]["$defs"]["SigLIP2ModelConfig"]
