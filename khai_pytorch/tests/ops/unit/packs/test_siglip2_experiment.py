@@ -87,6 +87,7 @@ def test_lora_zero_initialization_and_frozen_base():
 def test_per_query_promoted_positives_have_total_configured_weight():
     """Metadata-positive normalization matches a manually weighted loss, including diagonal positives."""
     options = load_model('siglip2-pas')['train']
+    options['siglip_loss_mask_mode'] = 'attribute_plus_accessory_match_positive'   # the mode under test, not the default
     options['compatible_positive_weight'] = 2.
     features = Features(torch.eye(3), torch.eye(3), torch.tensor(1.), torch.tensor(0.))
     metadata = PairMetadata(torch.ones(3, 1, dtype=torch.long), torch.ones(3, 1, dtype=torch.long),

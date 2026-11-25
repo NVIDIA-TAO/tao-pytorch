@@ -102,8 +102,9 @@ class SigLIP2DataEnhancer(DataEnhancer):
 
     def mine(self, request: MiningRequest) -> dict[str, Any]:
         """Run the explicitly selected KNN or hybrid strategy through shared model inference. Hybrid failure seeds
-        are the failing proxy rows: images, or text queries (``query_text``: a ``text`` row or a paired ``role: query``
-        row's caption) encoded as text in the same space.
+        are the request's seeds (the proxy rows routed to mining; else its report's failing rows): images, or text
+        queries (``query_text``: a ``text`` row or a paired ``role: query`` row's caption) encoded as text in the same
+        space.
         """
         choice = self.resolved.method(Module.MINING)
         if choice.name != Method.HYBRID_MINING:
@@ -118,7 +119,7 @@ class SigLIP2DataEnhancer(DataEnhancer):
         scorer = None
         if policy.exploration_fraction > 0:
             scorer = PasPromptScorer(encoder, SigLIP2PromptBank.parse(prompts))
-        failing = set(self.pack.gap_analyzer.bad_sample_ids(request.report))
+        failing = request.seed_ids(self.pack.gap_analyzer)
         seeds = [row for row in request.proxy.rows if self.task.sample_id(row) in failing]
         queries = [self._mining_sample(row, request.proxy.images) for row in seeds if query_text(row) is None]
         texts = [self._text_query(row, query_text(row)) for row in seeds if query_text(row) is not None]

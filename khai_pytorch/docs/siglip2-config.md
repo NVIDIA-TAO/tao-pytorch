@@ -45,7 +45,9 @@ Model snapshots, checkpoints and data paths remain `null` until staged by the
 caller. Successful schema validation does not establish readiness to execute.
 
 The PAS default is `loss_type: siglip` with
-`siglip_loss_mask_mode: attribute_plus_accessory_match_positive`. Its data settings
+`siglip_loss_mask_mode: attribute_plus_accessory_match_ignore`, full fine-tuning
+(`peft.enabled: false`), learning rates 1e-6 (vision) and 1e-7 (text), weight decay
+1e-4 and the SigLIP2 augmentation defaults: TAO's PAS training settings. Its data settings
 require aligned attribute/accessory metadata. Ignore-mask and ordinary paired
 modes are also represented by the schema. PA-loss fields are unresolved
 placeholders set to `null`; active PA loss is not supported.

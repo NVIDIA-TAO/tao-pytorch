@@ -32,8 +32,11 @@ class Trained:
 class _ScoringOperation(ModelOperation):
     """An operation that runs the model over one dataset snapshot and collects its measurements."""
 
-    def _run_on_dataset(self, call: Invocation, role: str) -> tuple[Snapshot, tuple[list[dict], dict, list, dict | None]]:
-        """``(snapshot, (records, predictions, assets, metrics))`` of the native run on the request's ``dataset``."""
+    def _run_on_dataset(self, call: Invocation,
+                        role: str) -> tuple[Snapshot, tuple[list[dict], dict, list, dict | None, dict | None]]:
+        """``(snapshot, (records, predictions, assets, metrics, embeddings))`` of the native run on the request's
+        ``dataset``.
+        """
         binding = self.binding
         data = dataset_rows(call.artifacts, call.request["dataset"], role)
         dataset = self._materialize(call, "dataset", role)
@@ -42,6 +45,20 @@ class _ScoringOperation(ModelOperation):
                                              resolved=resolved))
         return data, binding.spec.collect(binding, NativeRun(self.operation, call.output),
                                           ScoredData(call.artifacts, data, scoring, resolved))
+
+
+def analysis_request(binding: Any, call: Invocation, data: Snapshot, records: list[dict], predictions: dict,
+                     embeddings: dict | None = None) -> dict[str, Any]:
+    """The gap analyzer's request about the proxy ``data`` the call scored, without its records (they are the context's
+    dataset rows joined with its ``predictions``); ``embeddings``: the rows' vectors, named in the context when given.
+    """
+    options, extra = binding.spec.analysis_request(binding, data, records)
+    context = {"dataset_role": Role.PROXY, "checkpoint": call.request["checkpoint"],
+               "dataset": data[0]["files"][data[0]["manifest"]], "predictions": predictions,
+               "protocol": binding.spec.metric["protocol"], "snapshot": call.request["dataset"], **extra}
+    if embeddings is not None:
+        context["embeddings"] = embeddings
+    return {"schema_version": SCHEMA_VERSION, "task_profile": binding.profile, **options, "context": context}
 
 
 class PredictOp(_ScoringOperation):
@@ -54,14 +71,11 @@ class PredictOp(_ScoringOperation):
         context names the proxy snapshot itself (``snapshot``), so the analysis is staged with its images: a gap analysis
         that looks at them (``astra_attribute``) reads them from it.
         """
-        binding, request = self.binding, call.request
-        data, (records, predictions, assets, _) = self._run_on_dataset(call, Role.PROXY)
-        options, extra = binding.spec.analysis_request(binding, data, records)
-        analysis = {"schema_version": SCHEMA_VERSION, "task_profile": binding.profile, "records": records, **options,
-                    "context": {"dataset_role": Role.PROXY, "checkpoint": request["checkpoint"],
-                                "dataset": data[0]["files"][data[0]["manifest"]], "predictions": predictions,
-                                "protocol": binding.spec.metric["protocol"], "snapshot": request["dataset"], **extra}}
-        return {"schema_version": SCHEMA_VERSION, "analysis_request": analysis, "predictions": predictions, "assets": assets,
+        request = call.request
+        data, (records, predictions, assets, _, _) = self._run_on_dataset(call, Role.PROXY)
+        analysis = analysis_request(self.binding, call, data, records, predictions)
+        return {"schema_version": SCHEMA_VERSION, "analysis_request": {**analysis, "records": records},
+                "predictions": predictions, "assets": assets,
                 "provenance": self.provenance(call, Coverage(request["dataset"], Role.PROXY, len(data[1])))}
 
 
@@ -71,15 +85,22 @@ class EvaluateOp(_ScoringOperation):
     operation, kind = Operation.EVALUATE, ComponentKind.EVALUATOR
 
     def execute(self, call: Invocation) -> dict[str, Any]:
-        """Measure the checkpoint on the request's snapshot: the metrics, protocol, predictions and provenance."""
+        """Measure the checkpoint on the request's snapshot: the metrics, protocol, predictions, the model's embedding
+        of each row (None when its predictions are not embeddings) and provenance. On the proxy it also returns the gap
+        analyzer's request, its records by reference (the dataset and the predictions), so a round analyzes and mines
+        from this evaluation without predicting again.
+        """
         request = call.request
         role = request["dataset_role"]
-        data, (_, predictions, assets, metrics) = self._run_on_dataset(call, role)
+        data, (records, predictions, assets, metrics, embeddings) = self._run_on_dataset(call, role)
         provenance = self.provenance(call, Coverage(request["dataset"], role, len(data[1])))
         if request.get("scoring") is not None:
             provenance["scoring"] = request["scoring"]
-        return {"schema_version": SCHEMA_VERSION, "metrics": metrics, "protocol": self.binding.spec.metric["protocol"],
-                "predictions": predictions, "assets": assets, "provenance": provenance}
+        result = {"schema_version": SCHEMA_VERSION, "metrics": metrics, "protocol": self.binding.spec.metric["protocol"],
+                  "predictions": predictions, "assets": assets, "provenance": provenance, "embeddings": embeddings}
+        if role == Role.PROXY:
+            result["analysis_request"] = analysis_request(self.binding, call, data, records, predictions, embeddings)
+        return result
 
 
 class TrainOp(ModelOperation):
