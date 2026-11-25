@@ -44,4 +44,6 @@ Title `[KHAI-<id>][<Type>] <imperative title>`, `git commit -s`, no `Co-Authored
 `../tao-core`) plus this project editable in `.venv`; `make dev-ops` builds `.venv-ops` against
 `$(TAO_DATA_SERVICES)` (default `../../tao-data-services`) too; `make test` runs the ops.yaml/config
 suites and the cross-gear guard, `make test-ops` the ops suites in `.venv-ops`; `make lint` runs
-lint-imports; `make image` builds the container from the `dist/` wheels (needs Docker).
+lint-imports; `make wheels` builds the wheels in place, from the checkouts (with uv, or `python3.12` and pip
+when uv is missing); `make image` builds the container from the `dist/` wheels and fails unless every module
+imports in it (`make image-check` checks an image alone; needs Docker).
