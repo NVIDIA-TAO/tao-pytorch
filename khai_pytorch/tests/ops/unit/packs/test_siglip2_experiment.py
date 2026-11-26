@@ -29,6 +29,7 @@ from khai_pytorch.ops.models.siglip2.scripts import export as export_script
 from khai_pytorch.ops.models.siglip2.scripts.experiment import main as experiment_main
 from khai_pytorch.ops.models.siglip2.scripts.export import CombinedExport, export_onnx
 from khai_pytorch.ops.lightning import launch as launch_script
+from khai_pytorch.ops.models.siglip2.utils.experiment import validate_experiment
 from khai_pytorch.ops.models.siglip2.utils.lora import LoRALinear
 from khai_pytorch.ops.models.siglip2.utils.training_state import (
     TrainingCheckpoints,
@@ -95,6 +96,56 @@ def test_per_query_promoted_positives_have_total_configured_weight():
     actual = contrastive_loss(features, metadata, options)
     expected = -torch.nn.functional.logsigmoid(torch.eye(3)).sum() / 3
     torch.testing.assert_close(actual, expected)
+
+
+def _pas_loss(mode: str, query_attribute: int) -> torch.Tensor:
+    """The PAS loss of three aligned pairs whose images all have attribute 1 and whose first caption states
+    ``query_attribute`` (-1: unknown) while the others state 1; logits are 1 on the diagonal and 0 elsewhere."""
+    options = load_model('siglip2-pas')['train']
+    options['siglip_loss_mask_mode'] = mode
+    options['compatible_positive_weight'] = 2.
+    features = Features(torch.eye(3), torch.eye(3), torch.tensor(1.), torch.tensor(0.))
+    texts = torch.tensor([[query_attribute], [1], [1]])
+    metadata = PairMetadata(torch.ones(3, 1, dtype=torch.long), texts,
+                            torch.zeros(3, 0, dtype=torch.long), torch.zeros(3, 0, dtype=torch.long))
+    return contrastive_loss(features, metadata, options)
+
+
+def test_a_query_without_evidence_promotes_no_compatible_pair_and_leaves_them_out():
+    """As TAO's masked SigLIP loss: a caption that states no attribute or accessory matches every image, so
+    its compatible pairs stay out of the loss instead of becoming positives; the other captions' compatible
+    pairs are promoted, each carrying the configured weight split among that caption's promoted images."""
+    sigmoid = torch.nn.functional.logsigmoid
+    diagonal = 3 * sigmoid(torch.tensor(1.))
+    promoted = 4 * sigmoid(torch.tensor(0.))  # captions 1 and 2, two promoted images each at weight 2 / 2
+
+    torch.testing.assert_close(_pas_loss('attribute_plus_accessory_match_positive', -1), -(diagonal + promoted) / 3)
+    torch.testing.assert_close(_pas_loss('attribute_match_positive', -1), -(diagonal + promoted) / 3)
+    torch.testing.assert_close(_pas_loss('attribute_plus_accessory_match_ignore', -1), -diagonal / 3)
+
+
+def test_a_query_with_an_accessory_promotes_its_compatible_pairs():
+    """A required accessory is evidence on its own when the mask matches accessories."""
+    options = load_model('siglip2-pas')['train']
+    options['siglip_loss_mask_mode'] = 'attribute_plus_accessory_match_positive'
+    options['compatible_positive_weight'] = 1.
+    features = Features(torch.eye(2), torch.eye(2), torch.tensor(1.), torch.tensor(0.))
+    metadata = PairMetadata(torch.ones(2, 1, dtype=torch.long), torch.full((2, 1), -1),
+                            torch.tensor([[5], [5]]), torch.tensor([[5], [0]]))
+    sigmoid = torch.nn.functional.logsigmoid
+
+    expected = -(2 * sigmoid(torch.tensor(1.)) + sigmoid(torch.tensor(0.))) / 2  # caption 0 promotes image 1
+    torch.testing.assert_close(contrastive_loss(features, metadata, options), expected)
+
+
+@pytest.mark.parametrize('mode', ['attribute_match_positive', 'attribute_plus_accessory_match_positive'])
+def test_metadata_positive_masks_refuse_triplet_loss(mode):
+    """Triplet loss treats compatible pairs as negatives, which a metadata-positive mask promotes (as TAO)."""
+    config = load_model('siglip2-pas', {'train': {'siglip_loss_mask_mode': mode, 'triplet_loss_weight': 0.1}})
+    with pytest.raises(ValueError, match='triplet_loss_weight=0'):
+        validate_experiment(config)
+    config['train']['triplet_loss_weight'] = 0.
+    validate_experiment(config)
 
 
 def test_lora_training_checkpoint_merges_and_reloads(staged_model, tmp_path):

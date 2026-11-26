@@ -56,6 +56,9 @@ def validate_experiment(config: dict[str, Any]) -> None:
         raise ValueError("Metadata-aware loss requires dataset.train.include_attribute_metadata=true")
     if train["loss_type"] == "clip" and train["siglip_loss_mask_mode"] != "none":
         raise ValueError("CLIP loss does not support SigLIP metadata masks")
+    if train["siglip_loss_mask_mode"].endswith("_positive") and train["triplet_loss_weight"] > 0:
+        raise ValueError("Metadata-positive SigLIP masks require train.triplet_loss_weight=0: triplet loss treats "
+                         "compatible pairs as negatives")
     if train["logit_scale_min"] > train["logit_scale_max"]:
         raise ValueError("Logit scale bounds must satisfy min <= max")
     checkpointer = train["checkpointer"]

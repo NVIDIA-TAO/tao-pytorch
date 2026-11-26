@@ -56,22 +56,29 @@ def global_metadata(metadata: PairMetadata | None) -> PairMetadata | None:
     return PairMetadata(*values)
 
 
-def _siglip(logits: torch.Tensor, compatible: torch.Tensor, options: dict[str, Any]) -> torch.Tensor:
-    """Retain diagonal positives; ignore or promote compatible off-diagonal pairs."""
-    diagonal = torch.eye(len(logits), dtype=torch.bool, device=logits.device)
-    promoted = compatible & ~diagonal
-    labels = diagonal.to(logits.dtype) * 2 - 1
+def _siglip(logits: torch.Tensor, roles: tuple[torch.Tensor, torch.Tensor], options: dict[str, Any]) -> torch.Tensor:
+    """Retain diagonal positives; leave ``ignored`` pairs out and count ``promoted`` pairs as weighted positives."""
+    ignored, promoted = roles
+    labels = torch.eye(len(logits), dtype=logits.dtype, device=logits.device) * 2 - 1
     weights = torch.ones_like(logits)
-    mode = options["siglip_loss_mask_mode"]
-    if mode.endswith("ignore"):
-        weights[promoted] = 0
-    elif mode.endswith("positive"):
-        labels[promoted] = 1
-        weights[promoted] = options["compatible_positive_weight"]
-        if options["compatible_positive_normalization"] == "per_query":
-            counts = promoted.sum(dim=0).clamp_min(1)
-            weights = torch.where(promoted, weights / counts, weights)
+    weights[ignored] = 0
+    labels[promoted] = 1
+    weights[promoted] = options["compatible_positive_weight"]
+    if options["compatible_positive_normalization"] == "per_query":
+        counts = promoted.sum(dim=0).clamp_min(1)
+        weights = torch.where(promoted, weights / counts, weights)
     return -(functional.logsigmoid(labels * logits) * weights).sum() / len(logits)
+
+
+def _pair_roles(compatible: torch.Tensor, evidence: torch.Tensor | None, mode: str) -> tuple[torch.Tensor, ...]:
+    """The off-diagonal pairs the loss ignores and those it promotes to positives, as TAO's masked SigLIP loss
+    does: an ``ignore`` mode leaves every compatible pair out; a ``positive`` mode promotes the compatible pairs
+    of each text query with ``evidence`` (columns) and leaves out those of a query without any."""
+    off_diagonal = compatible & ~torch.eye(len(compatible), dtype=torch.bool, device=compatible.device)
+    promoted = torch.zeros_like(off_diagonal)
+    if mode.endswith("positive"):
+        promoted = off_diagonal & evidence[None, :]
+    return off_diagonal & ~promoted, promoted
 
 
 def _triplet(similarities: torch.Tensor, margin: float) -> torch.Tensor:
@@ -98,6 +105,7 @@ def contrastive_loss(features: Features, metadata: PairMetadata | None, options:
         raise ValueError("Contrastive training requires a nonempty batch of aligned pairs")
     mode = options["siglip_loss_mask_mode"]
     compatible = torch.eye(len(logits), dtype=torch.bool, device=logits.device)
+    evidence = None
     if mode != "none":
         if metadata is None:
             raise ValueError("Configured PAS loss requires attribute metadata")
@@ -105,11 +113,12 @@ def contrastive_loss(features: Features, metadata: PairMetadata | None, options:
         compatible = metadata.compatibility(kind).T
         if compatible.shape != logits.shape or not compatible.diagonal().all():
             raise ValueError("PAS metadata must align with each paired image and caption")
+        evidence = metadata.query_evidence(kind)
     if options["loss_type"] == "clip":
         labels = torch.arange(len(logits), device=logits.device)
         loss = (functional.cross_entropy(logits, labels) + functional.cross_entropy(logits.T, labels)) / 2
     else:
-        loss = _siglip(logits, compatible, options)
+        loss = _siglip(logits, _pair_roles(compatible, evidence, mode), options)
     return loss + options["triplet_loss_weight"] * _triplet(similarities, options["triplet_margin"])
 
 
