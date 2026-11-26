@@ -44,6 +44,14 @@ class PairMetadata:
             matches = matches & accessories
         return matches
 
+    def query_evidence(self, kind: str) -> torch.Tensor:
+        """Which text queries state something an image can match: a known attribute or, for accessory
+        masking, a required accessory (TAO's ``query_has_evidence``)."""
+        evidence = (self.text_attributes >= 0).any(dim=-1)
+        if kind == "accessory_masked":
+            evidence = evidence | (self.text_accessories > 0).any(dim=-1)
+        return evidence
+
 
 def paired_siglip_loss(logits: torch.Tensor, metadata: PairMetadata | None, kind: str) -> torch.Tensor:
     """Sum valid sigmoid terms divided by image count, preserving TAO's loss scale."""

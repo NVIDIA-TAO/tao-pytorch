@@ -68,9 +68,14 @@ Diagonal pairs remain positive. Logits are
 Weighted negative-log-sigmoid terms are summed and divided by the image count.
 `compatible_positive_normalization: per_query` distributes the configured weight
 across promoted positives for each text query; `per_pair` applies it to every
-promoted pair. `siglip_loss_dist_impl` selects gathered or rank-local negatives.
-CLIP cross-entropy requires mask mode `none`. Triplet loss and teacher
-regularization are separately configured additions.
+promoted pair. As in TAO's masked SigLIP loss, a positive mode promotes only the
+compatible pairs of a text query with evidence (a known attribute or, with
+accessories, a required accessory); a query without any matches every image, so
+its compatible pairs are excluded instead. `siglip_loss_dist_impl` selects
+gathered or rank-local negatives. CLIP cross-entropy requires mask mode `none`,
+and a positive mode requires `triplet_loss_weight: 0` (triplet loss treats
+compatible pairs as negatives). Triplet loss and teacher regularization are
+separately configured additions.
 
 Standalone experiment evaluation supports `paired_caption`, `scalar_attributes`
 and `scalar_plus_accessories` ground truth. Its outputs retain the
