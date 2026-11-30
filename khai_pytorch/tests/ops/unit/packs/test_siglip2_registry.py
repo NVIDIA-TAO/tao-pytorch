@@ -92,7 +92,8 @@ def test_registered_pas_cli_inference_embedding_training_and_evaluation(staged_m
     for index, color in enumerate(("red", "blue", "red", "blue")):
         Image.new("RGB", (12, 8), color).save(tmp_path / f"{index}.png")
         rows.append({"sample_id": str(index), "file_name": f"{index}.png", "identity": color,
-                     "caption": f"{color} shirt", "image_attr_values": [index % 2], "text_attr_values": [index % 2]})
+                     "caption": f"{color} shirt", "image_attr_values": [index % 2], "text_attr_values": [index % 2],
+                     "image_accessory_ids": [index % 2 + 1], "text_accessory_ids": []})
     data, config, values = (tmp_path / name for name in ("rows.jsonl", "config.json", "values.json"))
     data.write_text("".join(json.dumps(row) + "\n" for row in rows))
     # Leave optimizer/loss/tower fields to the catalog, exercising the real default merge.
@@ -109,10 +110,13 @@ def test_registered_pas_cli_inference_embedding_training_and_evaluation(staged_m
         assert result["model"] == "siglip2-pas" and result["status"] == "succeeded"
         if operation == "train":
             saved = torch.load(output / result["checkpoint"], weights_only=True)
-            assert saved["config"]["train"]["siglip_loss_mask_mode"] == "attribute_match_ignore"
-            assert saved["config"]["model"]["lora"] is None
-            assert any(not torch.equal(saved["state_dict"][key], before)
-                       for key, before in staged_model.model.state_dict().items() if key.startswith("text_model."))
+            assert saved["config"]["train"]["siglip_loss_mask_mode"] == "attribute_plus_accessory_match_positive"
+            assert saved["config"]["peft"]["enabled"] and saved["config"]["model"]["lora"] is None
+            reference = staged_model.model.state_dict()
+            assert saved["state_dict"].keys() == reference.keys()             # the LoRA adapters merged
+            for tower in ("vision_model.", "text_model."):                     # the default adapts both towers
+                assert any(not torch.equal(saved["state_dict"][key], before)
+                           for key, before in reference.items() if key.startswith(tower))
         else:
             assert set(result["metrics"]) == {"retrieval_map", "recall_at_1", "recall_at_5"}
     data.write_text(json.dumps({"sample_id": "caption", "text": "red shirt"}) + "\n")
