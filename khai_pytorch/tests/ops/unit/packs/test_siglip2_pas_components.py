@@ -21,6 +21,7 @@ from khai_pytorch.ops.models.siglip2.dataloader.dataset import canonicalize_capt
 from khai_pytorch.ops.models.siglip2.pack import SigLIP2Pack
 from khai_pytorch.ops.models.siglip2_pas.pack import SigLIP2PasPack
 from khai_pytorch.ops.models.siglip2.scripts.train import SigLIP2Trainer
+from khai_pytorch.ops.models.siglip2.utils.lora import LoRALinear
 from support import resolved
 from siglip2_support import legacy_checkpoint, single_thread, staged_model  # noqa: F401
 
@@ -143,9 +144,23 @@ def test_paired_metadata_collation_and_validation(pack, rows, tmp_path):
         pack.data.collate([])
 
 
+def test_augmentation_can_be_switched_off(pack, rows, tmp_path):
+    """``dataset.augmentation.enabled: false`` (siglip2-pas's lora preset) feeds training images to the processor as
+    is: every load of a row gives the processor's own pixels."""
+    pack.config["dataset"]["augmentation"]["enabled"] = False
+    with Image.open(tmp_path / rows[0]["file_name"]) as image:
+        expected = pack.data.processor.image_processor(images=image.convert("RGB"), return_tensors="pt")
+    for _ in range(2):
+        sample = pack.data.load_training_sample(rows[0], tmp_path)
+        assert torch.equal(sample.images["pixel_values"], expected["pixel_values"])
+
+
 @pytest.mark.parametrize("loss", ["siglip", "metadata_masked", "accessory_masked"])
 def test_shared_training_freezes_vision_and_roundtrips_checkpoint(pack, rows, loss):
+    """Full fine-tuning (no LoRA, as the full_finetune preset) of the text tower with the vision tower frozen."""
     tmp_path = pack.pack_dir.parent
+    pack.config["peft"]["enabled"] = False
+    pack.config["model"]["freeze_vision_encoder"] = True
     pack.config["train"]["siglip_loss_mask_mode"] = {"siglip": "none", "metadata_masked": "attribute_match_ignore",
         "accessory_masked": "attribute_plus_accessory_match_ignore"}[loss]
     pack.config["train"]["grad_checkpointing"] = True
@@ -177,13 +192,14 @@ def test_shared_training_freezes_vision_and_roundtrips_checkpoint(pack, rows, lo
                                pack.predict({"file_name": rows[0]["file_name"]}, tmp_path)["embedding"], atol=1e-6)
 
 
-def test_cancellation_and_nonfinite_loss_do_not_publish_checkpoint(pack, rows, tmp_path):
+def test_cancellation_and_nonfinite_loss_do_not_publish_checkpoint(pack, rows, tmp_path, staged_model):
     output = tmp_path / "cancelled"
     output.mkdir()
     (output / "cancel").touch()
     with active(Progress(output, Pace(every_s=0, poll_s=0))), pytest.raises(Cancelled):
         pack.train(TrainingJob(rows, tmp_path, output))
     assert not (output / pack.trainer.checkpoint_name).exists()
+    pack.load(staged_model.checkpoint)   # as the next Job's own pack: the cancelled one already holds LoRA adapters
 
     class NonfiniteTrainer(SigLIP2Trainer):
         def training_step(self, sample):
@@ -192,6 +208,82 @@ def test_cancellation_and_nonfinite_loss_do_not_publish_checkpoint(pack, rows, t
     with pytest.raises(ValueError, match="nonfinite"):
         NonfiniteTrainer(pack).fit(TrainingJob(rows, tmp_path, output))
     assert not (output / pack.trainer.checkpoint_name).exists()
+
+
+ATTENTION_PROJECTIONS = {f"encoder.layers.0.self_attn.{name}" for name in ("q_proj", "k_proj", "v_proj", "out_proj")}
+
+
+def adapters(model):
+    """Each tower's LoRA-wrapped projections, by their path in the tower."""
+    return {tower: {path: module for path, module in getattr(model, tower + "_model").named_modules()
+                    if isinstance(module, LoRALinear)} for tower in ("vision", "text")}
+
+
+def train_lora(pack, rows, root):
+    """Train ``pack`` on ``rows`` and return the published checkpoint and the per-epoch log."""
+    output = root / "lora"
+    output.mkdir()
+    with active(Progress(output, Pace(every_s=0, poll_s=0))):
+        checkpoint = pack.train(TrainingJob(rows, root, output))
+    return checkpoint, json.loads((output / "training.json").read_text())
+
+
+@pytest.mark.parametrize("adapted", [("vision", "text"), ("vision",), ("text",)])
+def test_default_lora_trains_only_adapters_and_publishes_merged_weights(pack, rows, adapted):
+    """The default preset's LoRA: adapters on the attention projections of each adapted tower and the logit
+    calibration train, every original weight stays as loaded, and the published checkpoint holds merged weights
+    that encode exactly as the adapted model does."""
+    root = pack.pack_dir.parent
+    for tower in {"vision", "text"} - set(adapted):
+        pack.config["peft"][tower]["mode"] = "frozen"
+    before = copy.deepcopy(pack.model.inner.state_dict())
+    checkpoint, log = train_lora(pack, rows, root)
+    model = pack.model.inner
+    for tower, wrapped in adapters(model).items():
+        assert set(wrapped) == (ATTENTION_PROJECTIONS if tower in adapted else set())
+        assert all(module.lora_B.abs().sum() > 0 for module in wrapped.values())   # lora_B starts at zero
+    after = {key.replace(".original.", "."): value for key, value in model.state_dict().items() if "lora_" not in key}
+    assert after.keys() == before.keys()
+    for key in before:
+        if not key.startswith("logit_"):
+            torch.testing.assert_close(after[key], before[key], rtol=0, atol=0)
+    assert not torch.equal(after["logit_scale"], before["logit_scale"])
+    assert len(log) == 2 and all(np.isfinite(entry["loss"]) for entry in log)
+
+    state = torch.load(checkpoint, weights_only=True)["state_dict"]
+    assert state.keys() == before.keys()                                      # merged: no adapter tensors left
+    pack.model.eval()
+    inputs = [{"text": "red shirt"}, {"file_name": rows[0]["file_name"]}]
+    expected = [pack.predict(row, root)["embedding"] for row in inputs]
+    published = SigLIP2PasPack(pack.manifest, pack.pack_dir, pack.config)
+    published.load(checkpoint)
+    assert adapters(published.model.inner) == {"vision": {}, "text": {}}
+    for row, vector in zip(inputs, expected):
+        np.testing.assert_allclose(published.predict(row, root)["embedding"], vector, atol=1e-5)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="fp16 training needs CUDA")
+def test_default_lora_trains_in_fp16_on_cuda(staged_model, rows, tmp_path):
+    """The default preset's fp16 is mixed precision on CUDA: the weights and adapters stay fp32 and train, and the
+    merged checkpoint loads and encodes on the CPU."""
+    manifest = load_manifest(discover()["siglip2-pas"])
+    config = staged_model.configuration()
+    config["device"] = "cuda:0"
+    config["train"].update(precision="fp16", num_epochs=4)
+    pack = SigLIP2PasPack(manifest, staged_model.root, pack_config(manifest, config))
+    pack.load(staged_model.checkpoint)
+    checkpoint, log = train_lora(pack, rows, tmp_path)
+    wrapped = [module for tower in adapters(pack.model.inner).values() for module in tower.values()]
+    assert len(wrapped) == 2 * len(ATTENTION_PROJECTIONS)
+    assert all(module.lora_B.dtype == torch.float32 and module.lora_B.abs().sum() > 0 for module in wrapped)
+    assert len(log) == 4 and all(np.isfinite(entry["loss"]) for entry in log)
+    state = torch.load(checkpoint, map_location="cpu", weights_only=True)["state_dict"]
+    assert all(value.dtype == torch.float32 and torch.isfinite(value).all()
+               for value in state.values() if value.is_floating_point())
+    cpu = SigLIP2PasPack(manifest, staged_model.root, pack_config(manifest, staged_model.configuration()))
+    cpu.load(checkpoint)
+    vector = cpu.predict({"text": "red shirt"}, tmp_path)["embedding"]
+    np.testing.assert_allclose(np.linalg.norm(vector), 1, atol=1e-6)
 
 
 def test_training_rejects_fp16_on_cpu(pack):
@@ -205,6 +297,7 @@ def test_training_can_freeze_text_and_train_only_selected_parameters(pack, rows,
     root = pack.pack_dir.parent
     options = pack.config["train"]
     options.update({"num_epochs": 1, "accumulation_steps": 1})
+    pack.config["peft"]["enabled"] = False   # whole towers train or freeze; LoRA picks its towers by peft.<tower>.mode
     pack.config["model"].update(freeze_vision_encoder=trained != "vision", freeze_text_encoder=True)
     pack.config["peft"]["train_logit_calibration"] = trained == "logits"
     before = copy.deepcopy(pack.model.inner.state_dict())

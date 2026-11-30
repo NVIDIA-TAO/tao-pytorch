@@ -163,7 +163,7 @@ class SigLIP2DataModule(DataModule):
             transforms.RandomResizedCrop(self.config["model"]["image_size"], scale=tuple(options["scale"])),
             transforms.RandomApply([transforms.ColorJitter(*jitter[1:])], p=jitter[0]),
             transforms.RandomGrayscale(p=options["grayscale"]),
-        ])
+        ]) if options.get("enabled", True) else (lambda image: image)  # off: the processor's resize only, as TAO
         with Image.open(self.image_path(row, image_root)) as image:
             images = dict(self.processor.image_processor(images=augment(image.convert("RGB")), return_tensors="pt"))
         return PairedBatch(images, self._text(row["caption"]), metadata)
