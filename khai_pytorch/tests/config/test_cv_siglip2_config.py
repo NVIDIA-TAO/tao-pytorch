@@ -63,7 +63,12 @@ def test_defaults_and_independent_model_registration(manifest, catalog_manifests
         "text": {"rank": 64, "alpha": 128.0},
     }
     assert image["defaults"]["model"]["lora"] is None  # plain SigLIP2 reads no adapters
-    assert manifest["defaults"]["train"]["siglip_loss_mask_mode"] == "attribute_plus_accessory_match_ignore"  # TAO's
+    lora = manifest["defaults"]  # khai's default siglip2-pas preset: AS's TAO PAS LoRA recipe
+    assert lora["peft"]["enabled"] is True
+    assert lora["train"]["siglip_loss_mask_mode"] == "attribute_plus_accessory_match_positive"
+    assert (lora["dataset"]["train"]["batch_size"], lora["train"]["accumulation_steps"]) == (64, 8)
+    assert lora["train"]["num_epochs"] == 5
+    assert lora["dataset"]["augmentation"]["enabled"] is False
     assert ExperimentConfig().model_dump(mode="json")["train"]["siglip_loss_mask_mode"] == "none"
     assert (
         image["config_schema"]["$defs"]["SigLIP2ModelConfig"]

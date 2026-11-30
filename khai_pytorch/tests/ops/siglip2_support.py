@@ -29,17 +29,19 @@ class StagedModel:
     version: str
 
     def configuration(self) -> dict[str, Any]:
-        """Complete synthetic worker settings, not production recipe defaults."""
+        """siglip2-pas's default (LoRA) preset sized for this one-layer model on the CPU: LoRA on the last (only)
+        block of both towers at rank 2 (the preset's alpha/rank of 2), no adapter dropout, fp32 (fp16 needs
+        CUDA), tiny batches and learning rates large enough to move the weights in a few steps."""
+        lora = {"num_last_blocks": 1, "rank": 2, "alpha": 4, "dropout": 0.0}
         return load_model("siglip2-pas", {
             "device": "cpu", "model": {"variant": self.version, "snapshot": str(self.root),
-                "image_size": 8, "text_max_length": 8, "canonicalize_text": True,
-                "freeze_vision_encoder": True, "lora": None},
+                "image_size": 8, "text_max_length": 8, "canonicalize_text": True, "lora": None},
             "task_options": {"trace_depth": 0},
             "dataset": {"train": {"batch_size": 2, "num_workers": 0}, "val": {"num_workers": 0}},
-            "train": {"num_epochs": 2, "seed": 7, "accumulation_steps": 2,
-                "siglip_loss_mask_mode": "attribute_match_ignore", "grad_clip_norm": 1.0,
+            "train": {"num_epochs": 2, "seed": 7, "accumulation_steps": 2, "precision": "fp32",
                 "optim": {"vision_lr": 0.001, "text_lr": 0.001, "logit_lr": 0.001,
                           "weight_decay": 0.01, "betas": [0.9, 0.999], "eps": 1e-8, "warmup_steps": 1}},
+            "peft": {"vision": lora, "text": lora},
         })
 
 

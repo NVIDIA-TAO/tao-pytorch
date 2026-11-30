@@ -106,6 +106,10 @@ class SigLIP2ValDataConfig(SigLIP2DataLoaderConfig):
 class SigLIP2AugmentationConfig(Document):
     """Crop scale, color-jitter probability/magnitudes and grayscale probability."""
 
+    enabled: bool = Field(
+        default=True,
+        description="Apply the crop/color augmentation to training images; off feeds them to the processor as is.",
+    )
     scale: tuple[Fraction, Fraction] = Field(default=(0.4, 1.0), description="Random crop scale range.")
     color_jitter: tuple[Fraction, Fraction, Fraction, Fraction, Fraction] = Field(
         default=(0.8, 0.32, 0.32, 0.32, 0.08),

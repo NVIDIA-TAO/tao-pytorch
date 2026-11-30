@@ -27,6 +27,13 @@ requirements:
   - transformers
   - PIL
 supports_epochs: true
+# Settings that change only how the work runs, never what is learned or measured: a run keeps its identity
+# (and its results stay comparable) when one of them changes.
+runtime_config:
+- dataset.train.num_workers
+- dataset.val.num_workers
+- evaluate.num_workers
+- inference.num_workers
 license: Apache-2.0 (NVIDIA TAO PyTorch wrapper; SigLIP2 weights Apache-2.0 by Google); see LICENSE
 family: siglip2
 variants:
