@@ -12,6 +12,7 @@ from typing import Any
 
 from khai.op.documents import SCHEMA_VERSION
 from khai.core.cv.config.tuning import as_config, check_overrides
+from khai.core.cv.schema.packs import OutputFile
 from khai.core.cv.vocab import ArtifactSchema, ComponentKind, Operation, Role
 from khai.op.components.data import read_jsonl
 from khai.op.datasets import Snapshot, dataset_rows, require_disjoint
@@ -101,6 +102,11 @@ class EvaluateOp(_ScoringOperation):
         if role == Role.PROXY:
             result["analysis_request"] = analysis_request(self.binding, call, data, records, predictions, embeddings)
         return result
+
+
+# The trainer's files a train step keeps beside its checkpoint, with their object schemas: its per-epoch log and its
+# epoch-boundary training state (a later run resumes from it). The Job's workspace is deleted when it ends.
+KEPT_FILES = ((OutputFile.TRAINING_LOG, ArtifactSchema.JSON), (OutputFile.TRAINING_STATE, ArtifactSchema.TRAINING_STATE))
 
 
 class TrainOp(ModelOperation):
@@ -199,9 +205,12 @@ class TrainOp(ModelOperation):
         return candidate
 
     def _result(self, call: Invocation, trained: Trained) -> dict[str, Any]:
-        """The training result: the checkpoint stored as an object, the trained sample ids and the provenance."""
+        """The training result: the checkpoint stored as an object, the trained sample ids, the provenance and the
+        trainer's own files it kept (``KEPT_FILES``, each stored as an object by its file name when it wrote one)."""
+        kept = {name.value: call.artifacts.put_file(call.output / name.value, schema)
+                for name, schema in KEPT_FILES if (call.output / name.value).is_file()}
         return {"schema_version": SCHEMA_VERSION, "checkpoint": call.artifacts.put_file(trained.checkpoint, ArtifactSchema.CHECKPOINT),
-                "trained_sample_ids": list(trained.sample_ids), "provenance": trained.provenance}
+                "trained_sample_ids": list(trained.sample_ids), "provenance": trained.provenance, "artifacts": kept}
 
 
 class ExportOp(ModelOperation):
