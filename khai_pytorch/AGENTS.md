@@ -1,4 +1,4 @@
-# AGENTS.md — tao-pytorch (GitLab khai/tao-pytorch)
+# AGENTS.md — tao-pytorch (GitHub NVIDIA-TAO/tao-pytorch)
 
 ## Repository responsibility
 
