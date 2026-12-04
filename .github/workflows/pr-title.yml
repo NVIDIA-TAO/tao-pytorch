@@ -28,7 +28,7 @@ jobs:
           import re
           import sys
 
-          REGEX = (r"^\[(JIRA|TLT|TAO|TAOVN)-[0-9]+\]"
+          REGEX = (r"^\[(JIRA|TLT|KHAI|KHAIVN)-[0-9]+\]"
                    r"\[(CI|CD|Bugfix|Hotfix|CV|LLM|Feature|Model-Cards|Docs|Chore)\] .+$")
           ERROR_MSG = ("Expected format: [JIRA-ID]"
                        "[CI/CD/Bugfix/Hotfix/CV/LLM/Feature/Model-Cards/Docs/Chore] MR Title")
