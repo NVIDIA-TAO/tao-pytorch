@@ -9,14 +9,21 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-
 from khai.core.cv.loading import load
 from khai.core.cv.validation import atomic_json
-from khai_pytorch.ops.pack import ModelPack
 from khai.op.components.data import read_rows, write_jsonl
-from khai.op.flows import EMBEDDINGS, EXPORT_METADATA, MEASUREMENTS, PREDICTIONS, checkpoint_inside, require
+from khai.op.flows import (
+    EMBEDDINGS,
+    EXPORT_METADATA,
+    MEASUREMENTS,
+    PREDICTIONS,
+    checkpoint_inside,
+    require,
+)
+
+from khai_pytorch.ops.components.inferencer import prediction_serializer
 from khai_pytorch.ops.components.trainer import TrainingJob
-from khai.op import tasks
+from khai_pytorch.ops.pack import ModelPack
 
 __all__ = ["evaluate", "export", "infer", "predict", "train"]
 
@@ -81,10 +88,10 @@ def infer(pack: ModelPack, job: Job, output: Path) -> dict[str, Any]:
     serialized prediction); annotations are neither needed nor scored.
     """
     require(job, "dataset")
-    task = tasks.get(pack.manifest["tasks"][0])
+    serialize = prediction_serializer(pack)
     rows = read_rows(job["dataset"]["manifest"])
     predictions = pack.evaluator.predictions(rows, job["dataset"]["images"])
-    write_jsonl(output / PREDICTIONS, ({**task.describe(row), **task.serialize(prediction)}
+    write_jsonl(output / PREDICTIONS, (serialize(row, prediction)
                                        for row, prediction in zip(rows, predictions)))
     return {"predictions": PREDICTIONS, "count": len(rows)}
 

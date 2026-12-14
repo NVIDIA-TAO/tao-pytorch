@@ -9,7 +9,6 @@ import sys
 from pathlib import Path
 
 import pytest
-
 from khai.core.cv.config import load_model
 from khai.core.cv.config.models import loader
 from khai_pytorch.config.common import common_config
@@ -19,6 +18,7 @@ from khai_pytorch.config.common import common_config
     "model_id,seed",
     [
         ("dinov3", 0),
+        ("foundationpose", 0),
         ("siglip2", 1234),
         ("siglip2-pas", 1234),
         ("segformer", 1234),
@@ -64,6 +64,7 @@ def test_model_package_classes_carry_the_model_prefix():
     """Every class defined in a model package (except ExperimentConfig) starts with the model prefix."""
     prefixes = {
         "dinov3": "DINOv3",
+        "foundationpose": "FoundationPose",
         "mask_grounding_dino": "MaskGroundingDino",
         "oneformer": "OneFormer",
         "segformer": "SegFormer",
@@ -103,6 +104,7 @@ def test_discovered_models_cover_the_catalog(catalog_models):
     assert sorted(loader._configurations()) == sorted(metadata["id"] for metadata in catalog_models.values())
     assert set(loader._configurations()) == {
         "dinov3",
+        "foundationpose",
         "mask-grounding-dino",
         "oneformer",
         "segformer",
