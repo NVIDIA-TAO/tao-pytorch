@@ -76,7 +76,10 @@ def test_archived_fp32_refiner_targets():
         "trans": torch.tensor([[0.1878787875, 0, 0]]),
         "rot": torch.tensor([[-0.4583662450, 0.4297183752, -0.2864789069]]),
     }
-    assert refiner_loss(output, seed, target, 0.33, math.radians(20), 0.1).item() == 0
+    loss = refiner_loss(output, seed, target, 0.33, math.radians(20), 0.1)
+    # One FP32 rounding step in a rotation component contributes 2.96e-17 to
+    # this loss. The legacy translation calculation alone contributes 7.40e-17.
+    torch.testing.assert_close(loss, torch.tensor(0.), atol=3e-17, rtol=0)
 
 
 def test_add_order_gate_and_ranking_gradients():
