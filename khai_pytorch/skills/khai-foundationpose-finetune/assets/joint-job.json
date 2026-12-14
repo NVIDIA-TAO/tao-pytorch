@@ -1,0 +1,26 @@
+{
+  "operation": "train",
+  "payload_type": "khai.cv.op.v1",
+  "plan_id": "fp-finetune",
+  "project_id": "fp",
+  "run_id": "public-bop",
+  "step_id": "joint",
+  "stage": "run",
+  "idempotency_key": "public-bop-joint",
+  "payload": {
+    "contract_version": 1,
+    "operation": "train",
+    "model": "foundationpose",
+    "pack": "foundationpose",
+    "checkpoint": "v1.pth",
+    "output": ".",
+    "epochs": 5,
+    "training": {"manifest": "train.jsonl", "images": "bop"},
+    "validation": {"manifest": "val.jsonl", "images": "bop"},
+    "config": {
+      "device": "cuda",
+      "dataset": {"split": "train_pbr"},
+      "train": {"stage": "joint", "batch_size": 1, "refiner_lr": 1e-6, "scorer_lr": 2e-6}
+    }
+  }
+}

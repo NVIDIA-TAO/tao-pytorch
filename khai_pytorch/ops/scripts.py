@@ -11,19 +11,25 @@ The decision values a flow uses (method params, the embedding space, the COCO pr
 of its own, so a flow that needs a value the file lacks fails with ``ValidationError`` (``invalid_arguments``).
 """
 import argparse
-from collections.abc import Sequence
 import json
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from khai.core.cv.schema import CONTRACT_VERSION
-from khai.core.cv.schema.packs import DATASET_MANIFEST_FILE, INFERENCE_SCRIPT, WORKER_ENTRYPOINT, OutputFile
+from khai.core.cv.schema.packs import (
+    DATASET_MANIFEST_FILE,
+    INFERENCE_SCRIPT,
+    WORKER_ENTRYPOINT,
+    OutputFile,
+)
 from khai.core.cv.vocab import Device, Method, Module, Operation
-from khai.op import tasks
-from khai.op.loader import discover, load_entry, load_manifest, pack_config
 from khai.op import flows
-from khai.op.resolved import Resolved
 from khai.op.components.data import read_rows
+from khai.op.loader import discover, load_entry, load_manifest, pack_config
+from khai.op.resolved import Resolved
+
+from khai_pytorch.ops.components.inferencer import prediction_serializer
 
 PREDICTIONS = OutputFile.PREDICTIONS.value
 
@@ -132,15 +138,15 @@ def inference_cli(pack_dir: str | Path, argv: Sequence[str] | None = None) -> No
     manifest = load_manifest(pack_dir)
     args = _parser(f"Run {manifest['title']} inference; annotations are not required.").parse_args(argv)
     config = pack_config(manifest, _config(args))
-    task = tasks.get(manifest["tasks"][0])
     pack = load_entry(pack_dir, manifest)(manifest, pack_dir, config)
+    serialize = prediction_serializer(pack)
     pack.resolved = Resolved.of(_values(args))
     pack.load(str(args.checkpoint))
     args.output.mkdir(parents=True, exist_ok=False)
     count = 0
     with (args.output / PREDICTIONS).open("w") as stream:
         for row in read_rows(args.data):
-            stream.write(json.dumps({**task.describe(row), **task.serialize(pack.predict(row, str(args.images)))}) + "\n")
+            stream.write(json.dumps(serialize(row, pack.predict(row, str(args.images)))) + "\n")
             count += 1
     print(json.dumps({"model": manifest["id"], "predictions": str(args.output / PREDICTIONS), "count": count}, indent=2))
 

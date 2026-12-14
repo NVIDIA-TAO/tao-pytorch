@@ -7,14 +7,24 @@ Template method ``predict``: ``preprocess`` (the DataModule by default) ->
 for PyTorch packs). Subclasses implement ``forward`` and ``postprocess``; the
 prediction format is defined by the task (see ``khai.op.tasks``).
 """
-from collections.abc import Mapping
 import contextlib
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from khai.op import tasks
 from khai.op.components.base import Component, UnsupportedOperation
 
 Row = Mapping[str, Any]
+
+
+def prediction_serializer(pack):
+    """Use the registered task format, falling back to the pack for unregistered prediction profiles."""
+    profile = pack.manifest["tasks"][0]
+    if profile not in tasks.TASKS and callable(getattr(pack, "serialize_prediction", None)):
+        return pack.serialize_prediction
+    task = tasks.get(profile)
+    return lambda row, prediction: {**task.describe(row), **task.serialize(prediction)}
 
 
 class Inferencer(Component):

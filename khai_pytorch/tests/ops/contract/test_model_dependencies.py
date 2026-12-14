@@ -4,16 +4,16 @@
 
 from importlib.metadata import requires
 
-from packaging.requirements import Requirement
-from packaging.utils import canonicalize_name
 import pytest
-
 from khai.core.cv.defaults import load as load_defaults
 from khai.op.loader import model_metadata
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
 
 
 @pytest.mark.parametrize("extra, model_id", [
     ("vision", "dinov3"),
+    ("vision", "foundationpose"),
     ("mgd", "mask-grounding-dino"),
     ("vision", "oneformer"),
     ("vision", "segformer"),

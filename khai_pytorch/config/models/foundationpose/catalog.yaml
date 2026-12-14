@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+contract_version: 1
+id: foundationpose
+title: FoundationPose RGB-D pose estimation
+description: Train, register and track known CAD objects in measured BOP RGB-D frames.
+tasks:
+- pose.6d.v1
+data_format: bop.rgbd
+roles:
+- model
+operations:
+- train
+- infer
+entry: pack:FoundationPosePack
+requirements:
+  device: cpu
+  modules:
+  - torch
+  - numpy
+  - PIL
+  - scipy
+  - pytorch_lightning
+supports_epochs: true
+license: NVIDIA Source Code License for FoundationPose. See LICENSE.
+family: foundationpose

@@ -22,6 +22,7 @@ khai_pytorch/
 ├── config/              not-yet-moved model configurations + catalog entries (not published)
 ├── ops/                 plugin.py + packs/methods/models (khai.stacks "model")
 ├── skills/khai-model-gear/   SKILL.md + references/ops.yaml
+├── skills/khai-foundationpose-finetune/   RGB-D fine-tuning recipe and native training job
 ├── docker/Dockerfile    the PyTorch container (khai-op ENTRYPOINT, KHAI_STACK=model,data)
 └── tests/               config/ gear/ (ops.yaml vs khai's builders) ops/ integration/ + the cross-gear guard
 ```

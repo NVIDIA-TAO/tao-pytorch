@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""The model gear's model configurations that have not moved to khai yet (dinov3, segformer,
-oneformer, mask-grounding-dino, siglip2) and the ``ConfigSpec`` naming them.
+"""The model configurations in this gear and the ``ConfigSpec`` naming them.
 
 They are not published: khai reads only its built-in configuration (siglip2-pas, which moved there),
-so khai's catalog and the worker do not list these models. ``CONFIG`` is what this repository's
-suites declare with ``khai.core.cv.config.installed`` (``tests/conftest.py``)."""
+so khai's global catalog does not list these models. ``CONFIG`` is what this repository's
+suites declare with ``khai.core.cv.config.installed`` (``tests/conftest.py``). The FoundationPose
+worker pack also includes its composed manifest for running with an explicit pack path."""
 
 from khai.core.cv.config.spec import ConfigSpec
 

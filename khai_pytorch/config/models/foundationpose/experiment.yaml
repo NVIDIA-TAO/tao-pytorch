@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+device: cuda
+seed: 0
+dataset:
+  split: train_pbr
+  validation_split: null
+  models_dir: models
+train:
+  stage: joint
+  epochs: 5
+  batch_size: 1
+  refiner_lr: 0.000001
+  scorer_lr: 0.000002
+inference:
+  mode: register
+  policy: fixed
+  symmetry: bop
+  registration_iterations: 5
+  tracking_iterations: 3
+  chunk_size: 16
+  auto_recover: true
+  fix_options: {}
