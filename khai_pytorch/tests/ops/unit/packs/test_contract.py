@@ -29,12 +29,11 @@ from khai.core.cv.schema import LAYOUT
 from khai.op import tasks
 from khai.op.cli import selfcheck
 from khai.op.components import ScoringContext
-from khai.op.loader import discover, layout_issues, load_manifest
+from khai.op.loader import discover, layout_issues, load_entry, load_manifest
 from khai.op.tasks.common import decode_rle
 from khai.op.tasks.segmentation import referring
-from support import job_values, resolved, with_job_values
-
 from khai_pytorch.ops.plugin import PLUGIN as MODEL_PLUGIN
+from support import job_values, resolved, with_job_values
 
 TEMPLATE = MODEL_PLUGIN.packs_root / "_template"
 
@@ -71,7 +70,14 @@ class ContractTests(unittest.TestCase):
     def test_every_builtin_pack_and_the_template_follow_the_standard_layout(self):
         for pack in [*discover().values(), TEMPLATE]:
             with self.subTest(pack=pack.name):
-                self.assertEqual(layout_issues(pack), [])
+                missing = []
+                if pack.name == "foundationpose":
+                    # Pose estimation has no shared scoring, gap analysis or data enhancement tasks.
+                    manifest = load_manifest(pack)
+                    self.assertEqual(manifest["operations"], ["train", "infer"])
+                    self.assertEqual(load_entry(pack, manifest).__name__, "FoundationPosePack")
+                    missing = ["scripts/evaluate.py", "scripts/analyze.py", "scripts/enhance.py"]
+                self.assertEqual(layout_issues(pack), [f"{name} ({LAYOUT[name]})" for name in missing])
         with tempfile.TemporaryDirectory() as directory:
             self.assertEqual(len(layout_issues(directory)), len(LAYOUT))
 
@@ -203,7 +209,7 @@ class RunnerTests(unittest.TestCase):
         path.write_text(json.dumps(JobRequest.check(request, "job")))
         return subprocess.run([sys.executable, "-m", "khai.op.cli", "run", "--job", str(path),
                                "--inputs", str(self.root), "--outputs", str(self.root / operation)],
-                              capture_output=True, text=True)
+                              capture_output=True, text=True, check=False)
 
     def job_error(self, operation, **extra):
         """The message of the error a failed Job writes into its ``result.json``."""
@@ -253,7 +259,7 @@ class RunnerTests(unittest.TestCase):
                   "--values", str(values)]
         for command, extra in (("evaluate", []), ("train", ["--epochs", "2"]), ("inference", [])):
             completed = subprocess.run([sys.executable, "-m", "khai.op.cli", command, *common, *extra,
-                                        "--output", str(self.root / f"cli-{command}")], capture_output=True, text=True)
+                                        "--output", str(self.root / f"cli-{command}")], capture_output=True, text=True, check=False)
             self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertEqual(json.loads((self.root / "cli-evaluate/result.json").read_text())["metrics"], {"mean_expression_iou": 0.0})
         predictions = [json.loads(line) for line in (self.root / "cli-inference/predictions.jsonl").read_text().splitlines()]

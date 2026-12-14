@@ -1,0 +1,259 @@
+{
+  "contract_version": 1,
+  "id": "foundationpose",
+  "title": "FoundationPose RGB-D pose estimation",
+  "description": "Train, register and track known CAD objects in measured BOP RGB-D frames.",
+  "tasks": [
+    "pose.6d.v1"
+  ],
+  "data_format": "bop.rgbd",
+  "roles": [
+    "model"
+  ],
+  "operations": [
+    "train",
+    "infer"
+  ],
+  "entry": "pack:FoundationPosePack",
+  "requirements": {
+    "device": "cpu",
+    "modules": [
+      "torch",
+      "numpy",
+      "PIL",
+      "scipy",
+      "pytorch_lightning"
+    ]
+  },
+  "supports_epochs": true,
+  "license": "NVIDIA Source Code License for FoundationPose. See LICENSE.",
+  "family": "foundationpose",
+  "defaults": {
+    "device": "cuda",
+    "seed": 0,
+    "dataset": {
+      "split": "train_pbr",
+      "validation_split": null,
+      "models_dir": "models"
+    },
+    "train": {
+      "stage": "joint",
+      "epochs": 5,
+      "batch_size": 1,
+      "refiner_lr": 1e-06,
+      "scorer_lr": 2e-06
+    },
+    "inference": {
+      "mode": "register",
+      "policy": "fixed",
+      "symmetry": "bop",
+      "registration_iterations": 5,
+      "tracking_iterations": 3,
+      "chunk_size": 16,
+      "auto_recover": true,
+      "fix_options": {}
+    }
+  },
+  "config_schema": {
+    "$defs": {
+      "Device": {
+        "description": "Device used by the worker.",
+        "enum": [
+          "cpu",
+          "cuda"
+        ],
+        "title": "Device",
+        "type": "string"
+      },
+      "FoundationPoseDatasetConfig": {
+        "additionalProperties": false,
+        "description": "Directory names beneath the input BOP dataset root.",
+        "properties": {
+          "split": {
+            "default": "train_pbr",
+            "description": "Scene split relative to the BOP dataset root.",
+            "minLength": 1,
+            "title": "Split",
+            "type": "string"
+          },
+          "validation_split": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Scene split under the validation root. Null uses the training split name.",
+            "title": "Validation Split"
+          },
+          "models_dir": {
+            "default": "models",
+            "description": "Object meshes relative to the BOP dataset root.",
+            "minLength": 1,
+            "title": "Models Dir",
+            "type": "string"
+          }
+        },
+        "title": "FoundationPoseDatasetConfig",
+        "type": "object"
+      },
+      "FoundationPoseInferenceConfig": {
+        "additionalProperties": false,
+        "description": "Estimate each pose independently, or track explicitly identified instances through a sequence.",
+        "properties": {
+          "mode": {
+            "default": "register",
+            "description": "Independent frames or ordered tracks.",
+            "enum": [
+              "register",
+              "track"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "policy": {
+            "default": "fixed",
+            "description": "Apply measured-geometry fixes or report stock v1.",
+            "enum": [
+              "fixed",
+              "v1"
+            ],
+            "title": "Policy",
+            "type": "string"
+          },
+          "symmetry": {
+            "default": "bop",
+            "description": "Fixed policy symmetry source. A row may supply a precomputed card_file.",
+            "enum": [
+              "none",
+              "bop",
+              "auto",
+              "cad"
+            ],
+            "title": "Symmetry",
+            "type": "string"
+          },
+          "registration_iterations": {
+            "default": 5,
+            "description": "Refiner iterations per registration candidate.",
+            "minimum": 1,
+            "title": "Registration Iterations",
+            "type": "integer"
+          },
+          "tracking_iterations": {
+            "default": 3,
+            "description": "Refiner iterations from the previous pose.",
+            "minimum": 1,
+            "title": "Tracking Iterations",
+            "type": "integer"
+          },
+          "chunk_size": {
+            "default": 16,
+            "description": "Maximum pose crops per encoder batch.",
+            "minimum": 1,
+            "title": "Chunk Size",
+            "type": "integer"
+          },
+          "auto_recover": {
+            "default": true,
+            "description": "Attempt guarded re-registration when a mask is available.",
+            "title": "Auto Recover",
+            "type": "boolean"
+          },
+          "fix_options": {
+            "additionalProperties": true,
+            "description": "Overrides validated by the geometry policy's FixConfig.",
+            "title": "Fix Options",
+            "type": "object"
+          }
+        },
+        "title": "FoundationPoseInferenceConfig",
+        "type": "object"
+      },
+      "FoundationPoseStage": {
+        "description": "Head or heads to fine-tune.",
+        "enum": [
+          "refiner",
+          "scorer",
+          "joint"
+        ],
+        "title": "FoundationPoseStage",
+        "type": "string"
+      },
+      "FoundationPoseTrainConfig": {
+        "additionalProperties": false,
+        "description": "Optimization settings for the RGB-D pose model.",
+        "properties": {
+          "stage": {
+            "$ref": "#/$defs/FoundationPoseStage",
+            "default": "joint",
+            "description": "Pose training stage."
+          },
+          "epochs": {
+            "default": 5,
+            "description": "Number of training epochs, subject to the job budget.",
+            "minimum": 1,
+            "title": "Epochs",
+            "type": "integer"
+          },
+          "batch_size": {
+            "default": 1,
+            "description": "Number of object instances per training batch.",
+            "minimum": 1,
+            "title": "Batch Size",
+            "type": "integer"
+          },
+          "refiner_lr": {
+            "default": 1e-06,
+            "description": "Learning rate for the refiner parameters.",
+            "exclusiveMinimum": 0,
+            "title": "Refiner Lr",
+            "type": "number"
+          },
+          "scorer_lr": {
+            "default": 2e-06,
+            "description": "Learning rate for the scorer parameters.",
+            "exclusiveMinimum": 0,
+            "title": "Scorer Lr",
+            "type": "number"
+          }
+        },
+        "title": "FoundationPoseTrainConfig",
+        "type": "object"
+      }
+    },
+    "additionalProperties": false,
+    "description": "Fine-tune or run the released RGB-D heads on BOP scenes.",
+    "properties": {
+      "device": {
+        "$ref": "#/$defs/Device",
+        "default": "cuda",
+        "description": "Compute device used by the worker."
+      },
+      "seed": {
+        "default": 0,
+        "description": "Random seed for model initialization and training.",
+        "title": "Seed",
+        "type": "integer"
+      },
+      "dataset": {
+        "$ref": "#/$defs/FoundationPoseDatasetConfig",
+        "description": "BOP input directories."
+      },
+      "train": {
+        "$ref": "#/$defs/FoundationPoseTrainConfig",
+        "description": "Pose fine-tuning settings."
+      },
+      "inference": {
+        "$ref": "#/$defs/FoundationPoseInferenceConfig",
+        "description": "Registration, tracking and correction settings."
+      }
+    },
+    "title": "ExperimentConfig",
+    "type": "object"
+  }
+}

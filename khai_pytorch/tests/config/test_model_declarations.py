@@ -1,17 +1,18 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""The pytorch ``ConfigSpec`` names the five model configurations this repository still ships;
+"""The pytorch ``ConfigSpec`` names the model configurations this repository ships;
 siglip2-pas moved to khai, whose built-in declaration provides it."""
 
 from pathlib import Path
 
-from khai.core.cv.catalog.reader import model_manifests, model_metadata
+from khai.core.cv.catalog.reader import model_manifests
 from khai.core.cv.config import specs
 from khai.core.cv.config.spec import BUILT_IN
 from khai_pytorch.config import CONFIG
 
 MODELS = {
     "dinov3": "dinov3",
+    "foundationpose": "foundationpose",
     "mask_grounding_dino": "mask-grounding-dino",
     "oneformer": "oneformer",
     "segformer": "segformer",
@@ -30,7 +31,7 @@ def test_the_declaration_points_at_the_models_package():
 
 
 def test_every_model_folder_declares_metadata_recipe_and_defaults(catalog_models):
-    """Each of the five model folders ships ``catalog.yaml``, ``default_config.py`` and
+    """Each model folder ships ``catalog.yaml``, ``default_config.py`` and
     ``experiment.yaml``, and the reader composes a manifest for it; siglip2-pas is no longer one
     of them.
     """

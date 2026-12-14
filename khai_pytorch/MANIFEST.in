@@ -1,0 +1,3 @@
+# setup.py maps the khai_pytorch package to ".". Start at that root so setuptools
+# collects the standalone worker's descriptor and guide in both sdists and wheels.
+recursive-include . ops/models/foundationpose/manifest.json ops/models/foundationpose/README.md
