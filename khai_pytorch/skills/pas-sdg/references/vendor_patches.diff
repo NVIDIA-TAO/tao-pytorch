@@ -1,0 +1,89 @@
+--- orig/sdg_v2/common.py
++++ skill/sdg_v2/common.py
+@@ -5,7 +5,11 @@
+ 
+ ROOT = pathlib.Path(__file__).resolve().parent.parent          # /root/pas-pseudo-labeling/sdg30k_v2
+ META = pathlib.Path(os.environ.get("SDG_META_DIR", "/root/data_pas/meta"))  # attribute/accessory_vocab.json
+-CONFIG = ROOT / "config"
++# Patch (a), skill pas-sdg: SDG_CONFIG_DIR = one per-run folder holding quotas.json, natural_dist.json and calib/.
++# Unset -> the original layout ROOT/config/*.json and ROOT/calib/ (backward compatible).
++_CONFIG_DIR = os.environ.get("SDG_CONFIG_DIR")
++CONFIG = pathlib.Path(_CONFIG_DIR) if _CONFIG_DIR else ROOT / "config"
++CALIB = pathlib.Path(_CONFIG_DIR) / "calib" if _CONFIG_DIR else ROOT / "calib"
+ ATTRS = ["top outer color", "top outer type", "bottom color", "bottom type", "shoe color", "shoe type", "viewpoint"]
+ MISSING, WILDCARD = 0, -1
+ 
+--- orig/sdg_v2/degrade.py
++++ skill/sdg_v2/degrade.py
+@@ -15,9 +15,9 @@
+ import numpy as np
+ from PIL import Image, ImageFilter
+ 
+-from .common import ROOT
++from .common import CALIB
+ 
+-REAL = json.load(open(ROOT / "calib" / "real_samples.json"))
++REAL = json.load(open(CALIB / "real_samples.json"))
+ BY_DS = {}
+ for r in REAL:
+     BY_DS.setdefault(r["dataset"], []).append(r)
+--- orig/sdg_v2/report.py
++++ skill/sdg_v2/report.py
+@@ -9,7 +9,7 @@
+ import numpy as np
+ 
+ from . import run
+-from .common import ATTRS, ROOT, norm
++from .common import ATTRS, CALIB, ROOT, norm
+ 
+ 
+ def pct(a, b):
+@@ -138,7 +138,7 @@
+           f"- exported (canonical vocab phrases): {dict(canon.most_common(15))}"]
+ 
+     # degradation vs real
+-    real = json.load(open(ROOT / "calib" / "real_stats.json"))["ALL (equal per benchmark)"]
++    real = json.load(open(CALIB / "real_stats.json"))["ALL (equal per benchmark)"]
+     deg = [f["degrade"] for f in fr.values() if "degrade" in f]
+ 
+     def q(xs, p):
+--- orig/sdg_v2/run.py
++++ skill/sdg_v2/run.py
+@@ -140,7 +140,8 @@
+             "messages": [{"role": "user", "content": [
+                 {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + img_b64}},
+                 {"type": "text", "text": text}]}]}
+-    r = post_json(vlm_url + "/v1/chat/completions", body)
++    key = os.environ.get("PAS_API_KEY")  # skill pas-sdg: bearer auth for a protected vLLM endpoint
++    r = post_json(vlm_url + "/v1/chat/completions", body, {"Authorization": f"Bearer {key}"} if key else None)
+     for t in r["choices"][0]["logprobs"]["content"][0]["top_logprobs"]:
+         tok = t["token"].strip().rstrip(".")
+         if tok in letters:
+@@ -385,6 +386,13 @@
+     ap.add_argument("--verify-url", default="http://127.0.0.1:8091")
+     ap.add_argument("--vlm-url", default="http://127.0.0.1:8093")
+     ap.add_argument("--det-gpu", default="1")
++    # Patch (b), skill pas-sdg: rfdetr = original warm cdf-pas-detector:0.1.0 container (threshold 0.3, fixed in
++    # detect_rfdetr.py); fasterrcnn = in-process torchvision Faster R-CNN v2 COCO (detect_fasterrcnn.py).
++    ap.add_argument("--detector-backend", choices=["rfdetr", "fasterrcnn"], default="rfdetr")
++    ap.add_argument("--det-score", type=float, default=0.7, help="fasterrcnn primary-subject score threshold")
++    ap.add_argument("--det-bystander-score", type=float, default=0.45,
++                    help="fasterrcnn: also keep person boxes >= this for the other_person gate")
++    ap.add_argument("--det-weights", default=None, help="fasterrcnn checkpoint (default: SDG_FRCNN_WEIGHTS or the local COCO checkpoint)")
+     ap.add_argument("--diag-hi", action="store_true", help="also verify crop_hi (diagnostics only)")
+     ap.add_argument("--camera-check", action="store_true", help="ask the VLM whether a camera device is visible")
+     ap.add_argument("--weights-json", help="fixed slot weights for every batch (targeted checks), overrides quotas")
+@@ -446,7 +454,12 @@
+ 
+     @guard
+     def stage_prepare():
+-        det = Detector(out, args.det_gpu)
++        if args.detector_backend == "fasterrcnn":  # patch (b)
++            from .detect_fasterrcnn import DEFAULT_WEIGHTS, FasterRCNNDetector
++            det = FasterRCNNDetector(args.det_gpu, args.det_weights or DEFAULT_WEIGHTS, args.det_score,
++                                     args.det_bystander_score)
++        else:
++            det = Detector(out, args.det_gpu)
+         try:
+             while not stop.is_set():
+                 item = q_prep.get()

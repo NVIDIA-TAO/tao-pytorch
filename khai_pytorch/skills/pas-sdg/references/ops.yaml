@@ -1,0 +1,11 @@
+# The op this skill package starts as a Job. Mirrors khai-data-gear/references/ops.yaml; it fills the
+# `generate` step that khai-data-gear lists under "Not built yet" (data generation path).
+ops:
+  - name: generate
+    summary: Generate quota-targeted synthetic PAS pedestrians (Z-Image-Turbo T2I), crop and degrade them to CCTV, keep the verifier-confirmed ones and export training rows.
+    stack: data
+    started_by: [generate]
+    components: [generate.pas.sdg_t2i]
+    inputs: [schema_version, quota_plan, domain_config, out_dir]
+    outputs: [count, manifest_path, run_report]
+    methods: [zimage_t2i_v2]

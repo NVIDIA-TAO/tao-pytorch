@@ -1,0 +1,134 @@
+{
+  "schema_version": "1.0",
+  "domain": "nv_pas_cctv",
+  "description": "NVIDIA PAS person-attribute retrieval: synthetic pedestrians from elevated CCTV views, cropped and degraded to match the 6 real PAS benchmarks; labels come from the verifier, not the request.",
+  "generator": {
+    "method": "zimage_t2i_v2",
+    "spec": "images-api=https://ifpty3jw-pas-zimage-turbo-scaled.xenon.lepton.run;concurrency=16;steps=9;guidance=0",
+    "token_env": null,
+    "gen_size": "576x1024",
+    "seed": 20261203
+  },
+  "optical_profile": {
+    "detector_backend": "fasterrcnn",
+    "detectors": {
+      "fasterrcnn": {
+        "person_score_thresh": 0.7,
+        "bystander_score_thresh": 0.45,
+        "weights": null,
+        "device_gpu": "0",
+        "_weights_note": "null = $SDG_FRCNN_WEIGHTS, else torchvision's cache file $TORCH_HOME/hub/checkpoints/fasterrcnn_resnet50_fpn_v2_coco-dd69338a.pth (TORCH_HOME defaults to ~/.cache/torch). A path here may use ${VAR}."
+      },
+      "rfdetr": {
+        "person_score_thresh": 0.3,
+        "docker_image": "cdf-pas-detector:0.1.0",
+        "weights_dir_env": "SDG_RFDETR_DIR",
+        "device_gpu": "1"
+      }
+    },
+    "crop": {
+      "_doc": "Fixed in sdg_v2/run.py crop_and_degrade; listed for reference, not read by the code.",
+      "pad_frac": 0.04,
+      "head_feet_cut_px": 3,
+      "other_person_min_conf": 0.5,
+      "other_person_min_overlap": 0.25
+    },
+    "degrade": {
+      "_doc": "sdg_v2/degrade.py: per crop, height / JPEG quality / sharpness copied from a random real benchmark crop in calib/real_samples.json.",
+      "calib_dir": "scripts/sdg_v2_assets/calib",
+      "usm_radii": [
+        1,
+        1.5
+      ],
+      "usm_max_percent": 300
+    }
+  },
+  "semantic_profile": {
+    "natural_dist": "scripts/sdg_v2_assets/natural_dist.json",
+    "vocab_dir": "${SDG_META_DIR}",
+    "slots": {
+      "A": {
+        "attribute": "top outer type",
+        "planner_targets": [
+          "shirt",
+          "sweater",
+          "cropped jacket"
+        ],
+        "also": [
+          "dress (bottom type)",
+          "any top type present in natural_dist.top, e.g. robe"
+        ],
+        "filler": "natural_top"
+      },
+      "A+": {
+        "attribute": "top outer color",
+        "values": [
+          "beige"
+        ]
+      },
+      "B": {
+        "attribute": "bottom color",
+        "values": [
+          "grey",
+          "beige"
+        ],
+        "filler": "natural_bottom",
+        "_note": "bottom TYPE is drawn from natural_dist, not enforced"
+      },
+      "C": {
+        "attribute": "shoe color / shoe type",
+        "values": [
+          "grey",
+          "beige",
+          "white",
+          "brown",
+          "green",
+          "black",
+          "sandals"
+        ],
+        "filler": "natural_shoe"
+      },
+      "D": {
+        "attribute": "accessory",
+        "values": "'<color> bag|backpack', 'black glasses', 'black hat'",
+        "filler": "none"
+      }
+    },
+    "targets_per_image": [
+      2,
+      3
+    ]
+  },
+  "verification_profile": {
+    "verify_url": "https://ifpty3jw-pas-pseudo-labeling.xenon.lepton.run",
+    "verify_route": "/v1/verify_pas",
+    "verify_mode": "json",
+    "api_key_env": "PAS_API_KEY",
+    "vlm_url": "http://127.0.0.1:8093",
+    "_vlm_note": "OpenAI /v1/chat/completions of a vLLM serving qwen3-vl-30b, for the DRESS_Q / OUTER_Q / JACKET_Q follow-ups. Bearer PAS_API_KEY is sent when set. NOT exposed by the Lepton verifier (checked 2026-12-14: /v1/chat/completions and /v1/models -> 404; openapi lists only /health, /ready, /v1/jobs*, /v1/verify_pas*). With no reachable vLLM, every dress or cropped-jacket candidate is dropped as verify_error. Point this at a reachable vLLM before running those targets.",
+    "targeted_followup_classes": [],
+    "_followup_note": "run_skill.py preflight: if the quota plan has a target in {cropped jacket, dress} + targeted_followup_classes (or camera_check is on), GET vlm_url/v1/models must return 200 or the run exits before generating.",
+    "diag_hi": false,
+    "camera_check": false,
+    "acceptance": {
+      "min_targets_pass": 2,
+      "require_slot_A_or_C_pass": true,
+      "reject_on_dress_contradiction": true,
+      "reject_on_unrequested_major_accessory": true,
+      "reject_missing_requested_accessory": true,
+      "target_count_range": [
+        2,
+        3
+      ]
+    },
+    "label_source": "verifier"
+  },
+  "guardrails": {
+    "max_attempts_per_iter": 45000,
+    "batch_size": 500,
+    "vocab_dir": "${SDG_META_DIR}",
+    "require_idle_gpu_for_detector": true,
+    "smoke_pilot_n": 10,
+    "_vocab_note": "Folder with the PAS attribute_vocab.json + accessory_vocab.json; set SDG_META_DIR (run_skill.py fails if unset)."
+  }
+}

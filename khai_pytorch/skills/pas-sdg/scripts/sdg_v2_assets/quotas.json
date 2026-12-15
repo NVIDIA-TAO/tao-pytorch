@@ -1,0 +1,21 @@
+{
+ "_doc": "SDG v2 milestone quotas (accepted images credited by VERIFIED labels). Slot A covers every image; B only non-dress images; C every image; D about 30% (no accessory-only images). 'natural_*' are filler categories (not targets).",
+ "milestone": 30000,
+ "slot_A": {"shirt": 9000, "sweater": 7000, "cropped jacket": 4000, "dress": 3000, "natural_top": 7000},
+ "slot_A_plus": {"beige": 4500},
+ "slot_B": {"grey": 7500, "beige": 7500, "natural_bottom": 12000},
+ "slot_C": {"grey": 5000, "beige": 5000, "sandals": 3500, "white": 3000, "brown": 3000, "green": 2500, "black": 2000,
+            "natural_shoe": 6000},
+ "slot_D": {"white bag": 1500, "brown bag": 1500, "beige bag": 1500, "blue bag": 1500, "black backpack": 1500,
+            "blue backpack": 250, "red backpack": 250, "gray backpack": 250, "green backpack": 250,
+            "black glasses": 250, "black hat": 250, "none": 21000},
+ "acceptance": {
+  "min_targets_pass": 2,
+  "require_slot_A_or_C_pass": true,
+  "reject_on_dress_contradiction": true,
+  "reject_on_unrequested_major_accessory": true,
+  "reject_missing_requested_accessory": true,
+  "target_count_range": [2, 3]
+ },
+ "batch_size": 500
+}
