@@ -155,6 +155,40 @@ def test_augmentation_can_be_switched_off(pack, rows, tmp_path):
         assert torch.equal(sample.images["pixel_values"], expected["pixel_values"])
 
 
+def _plain_augmentation(pack, **options):
+    """Training augmentation with the colour jitter and grayscale steps neutralised, then ``options`` applied."""
+    pack.config["dataset"]["augmentation"].update(
+        {"enabled": True, "color_jitter": [0.0, 0.0, 0.0, 0.0, 0.0], "grayscale": 0.0, **options})
+
+
+def test_crop_off_keeps_the_full_frame_and_flip_mirrors_it(pack, rows, tmp_path):
+    """``crop: false`` leaves only the processor's resize; ``horizontal_flip: 1`` mirrors the frame before it."""
+    with Image.open(tmp_path / rows[0]["file_name"]) as image:
+        frame = image.convert("RGB")
+    plain = pack.data.processor.image_processor(images=frame, return_tensors="pt")["pixel_values"]
+    mirrored = pack.data.processor.image_processor(images=frame.transpose(Image.FLIP_LEFT_RIGHT), return_tensors="pt")["pixel_values"]
+    _plain_augmentation(pack, crop=False, horizontal_flip=0.0)
+    assert torch.equal(pack.data.load_training_sample(rows[0], tmp_path).images["pixel_values"], plain)
+    _plain_augmentation(pack, crop=False, horizontal_flip=1.0)
+    assert torch.equal(pack.data.load_training_sample(rows[0], tmp_path).images["pixel_values"], mirrored)
+
+
+def test_lr_pulse_multiplies_the_schedule_for_its_steps_only():
+    """The pulse scales the cosine multiplier on [start_step, start_step + steps) and nowhere else."""
+    from types import SimpleNamespace
+
+    def multiplier(pulse):
+        optim = {"warmup_steps": 0, "scheduler": "cosine", "lr_pulse": pulse}
+        optimizer = torch.optim.AdamW([torch.nn.Parameter(torch.zeros(1))], lr=1.0)
+        return SigLIP2Trainer.build_scheduler(SimpleNamespace(config={"train": {"optim": optim}}), optimizer, 1000).lr_lambdas[0]
+
+    plain, pulsed = multiplier(None), multiplier({"start_step": 100, "steps": 20, "factor": 20.0})
+    for step in (0, 99, 120, 500, 999):
+        assert pulsed(step) == plain(step)
+    for step in (100, 110, 119):
+        assert pulsed(step) == pytest.approx(20.0 * plain(step))
+
+
 @pytest.mark.parametrize("loss", ["siglip", "metadata_masked", "accessory_masked"])
 def test_shared_training_freezes_vision_and_roundtrips_checkpoint(pack, rows, loss):
     """Full fine-tuning (no LoRA, as the full_finetune preset) of the text tower with the vision tower frozen."""
