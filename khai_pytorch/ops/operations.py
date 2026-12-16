@@ -8,6 +8,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 import json
 from pathlib import Path
+import shutil
 from typing import Any
 
 from khai.op.documents import SCHEMA_VERSION
@@ -190,16 +191,17 @@ class TrainOp(ModelOperation):
     def _with_generated(self, call: Invocation, sets: list[Mapping[str, Any]], held: tuple[Snapshot, Snapshot],
                         root: Path, manifest: Path) -> tuple[Path, list[str]]:
         """The training manifest with the synthetic ``sets`` added, and their sample ids: each set written into the
-        workspace (``generated-<n>``), its files linked beside the training data's (``root``, whose images the native
-        training reads) and its rows appended after ``manifest``'s in a new manifest. A file several rows of one set
-        share (pas-sdg's three captioned rows of an image) is linked once. ``manifest`` itself and no ids without
+        workspace (``generated-<n>``), its files moved beside the training data's (``root``, whose images the native
+        training reads: files, as the training data's are, since training refuses an image that resolves outside
+        that folder) and its rows appended after ``manifest``'s in a new manifest. A file several rows of one set
+        share (pas-sdg's three captioned rows of an image) is moved once. ``manifest`` itself and no ids without
         any set. Raises ValueError when a synthetic set shares a sample or an image with the training data or the
         validation set (``held``), or with another set, or would replace a file of ``root``.
         """
         if not sets:
             return manifest, []
         layout = get_format(self.binding.format)
-        rows, synthetic, linked = read_jsonl(manifest), [], {}
+        rows, synthetic, moved = read_jsonl(manifest), [], {}
         seen = {key for snapshot in held for key in snapshot[1]}
         for number, result in enumerate(sets):
             snapshot = dataset_rows(call.artifacts, result["dataset"], Role.TRAINING)
@@ -213,14 +215,14 @@ class TrainOp(ModelOperation):
                 call.workspace / f"generated-{number}", DatasetKind(Role.TRAINING, self.binding.format)))
             for row in read_jsonl(folder / layout.manifest):
                 for name in layout.assets(row):
-                    if linked.get(name) == folder:
+                    if moved.get(name) == folder:
                         continue
                     target = root / name
                     if target.exists() or target.is_symlink():
                         raise ValueError(f"A synthetic file would replace the training data's {name}")
                     target.parent.mkdir(parents=True, exist_ok=True)
-                    target.symlink_to(folder / name)
-                    linked[name] = folder
+                    shutil.move(folder / name, target)
+                    moved[name] = folder
                 rows.append(row)
                 synthetic.append(layout.identity(row)[0])
         combined = call.workspace / "training-with-generated.jsonl"

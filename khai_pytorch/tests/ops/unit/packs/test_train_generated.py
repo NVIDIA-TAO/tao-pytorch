@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 """TrainOp trains on the plan's synthetic sets beside its own data: their rows follow the training rows, their images
-are linked beside the training data's, and a set that repeats a sample or an image of the training or validation data,
+are moved beside the training data's, and a set that repeats a sample or an image of the training or validation data,
 or of another set, is refused."""
 import json
 import tempfile
@@ -10,6 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from khai.core.cv.vocab import Role
+from khai.op.components.data import child
 from khai.op.datasets import dataset_rows
 from khai.op.jobs.jobs import JobArtifacts
 from khai_pytorch.ops.methods.synthetic.zimage_t2i_v2 import snapshot
@@ -132,6 +133,17 @@ class GeneratedSetsTests(unittest.TestCase):
         folder = self.training / "images" / "sdg-round-2"
         self.assertEqual(sorted(path.name for path in folder.iterdir()), ["g1.jpg", "g2.jpg"])
         self.assertEqual((folder / "g2.jpg").read_text(), "sdg-round-2 g2")
+
+    def test_the_trainer_reads_every_synthetic_image_as_a_file_inside_the_training_images_folder(self):
+        made = self.data.captioned(["g1", "g2"], "sdg-round-2")
+
+        manifest, _ = self.with_generated([made])
+
+        images = self.training / "images"  # the native training's image root: the training data's images folder
+        for row in [json.loads(line) for line in manifest.read_text().splitlines()][1:]:
+            # the trainer's check (DataModule.image_path): an image may not resolve outside that folder
+            self.assertTrue(child(images, row["file_name"]).is_file())
+            self.assertFalse((images / row["file_name"]).is_symlink())
 
     def test_a_later_round_trains_on_every_mined_row_and_every_round_s_synthetic_rows(self):
         self.manifest.write_text("".join(json.dumps(self.pool[1][sample]) + "\n" for sample in ("p1", "p2")))
