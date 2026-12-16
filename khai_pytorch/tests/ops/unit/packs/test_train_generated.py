@@ -51,6 +51,24 @@ class Data:
         return {"count": len(ids), "sample_ids": list(ids), "dataset": self.dataset(ids, folder, contents),
                 "provenance": {}}
 
+    def captioned(self, images, folder, prefix=""):
+        """A generator result as pas-sdg writes one: three captioned rows (easy, medium, hard) per image, all three
+        on that image's one file."""
+        self.sets += 1
+        source = self.root / f"source-{self.sets}"
+        source.mkdir()
+        rows, files = [], []
+        for name in images:
+            image = source / f"{name}.jpg"
+            image.write_bytes(f"{folder} {name}".encode())
+            for level in ("e", "m", "h"):
+                rows.append({"sample_id": f"{prefix}{name}_{level}", "file_name": f"{folder}/{name}.jpg",
+                             "identity": f"person-{prefix}{name}"})
+                files.append(image)
+        dataset = snapshot(self.artifacts, self.root / f"snapshot-{self.sets}", rows, files)
+        return {"count": len(rows), "sample_ids": [row["sample_id"] for row in rows], "dataset": dataset,
+                "provenance": {}}
+
 
 def train_op():
     return TrainOp(SimpleNamespace(model="siglip2-pas", fingerprint="b" * 64, format=FORMAT,
@@ -101,6 +119,42 @@ class GeneratedSetsTests(unittest.TestCase):
         rounds = [self.data.generated(["g1"], "sdg-i2"), self.data.generated(["g1"], "sdg-i3")]
 
         with self.assertRaisesRegex(ValueError, "repeat"):
+            self.with_generated(rounds)
+
+    def test_the_captioned_rows_of_one_image_train_on_its_one_file(self):
+        made = self.data.captioned(["g1", "g2"], "sdg-round-2")
+
+        manifest, ids = self.with_generated([made])
+
+        rows = [json.loads(line) for line in manifest.read_text().splitlines()]
+        self.assertEqual([row["sample_id"] for row in rows], ["p1", *made["sample_ids"]])
+        self.assertEqual(ids, made["sample_ids"])
+        folder = self.training / "images" / "sdg-round-2"
+        self.assertEqual(sorted(path.name for path in folder.iterdir()), ["g1.jpg", "g2.jpg"])
+        self.assertEqual((folder / "g2.jpg").read_text(), "sdg-round-2 g2")
+
+    def test_a_later_round_trains_on_every_mined_row_and_every_round_s_synthetic_rows(self):
+        self.manifest.write_text("".join(json.dumps(self.pool[1][sample]) + "\n" for sample in ("p1", "p2")))
+        rounds = [self.data.captioned(["r2a", "r2b"], "sdg-round-2"), self.data.captioned(["r3a"], "sdg-round-3")]
+
+        manifest, ids = self.with_generated(rounds)
+
+        synthetic = [*rounds[0]["sample_ids"], *rounds[1]["sample_ids"]]
+        rows = [json.loads(line)["sample_id"] for line in manifest.read_text().splitlines()]
+        self.assertEqual(rows, ["p1", "p2", *synthetic])
+        self.assertEqual((len(rows), ids), (11, synthetic))
+
+    def test_a_synthetic_file_that_would_replace_a_training_file_is_refused(self):
+        (self.training / "images" / "sdg-round-2").mkdir()
+        (self.training / "images" / "sdg-round-2" / "g1.jpg").write_text("a training image")
+
+        with self.assertRaisesRegex(ValueError, "would replace"):
+            self.with_generated([self.data.captioned(["g1"], "sdg-round-2")])
+
+    def test_two_sets_with_the_same_image_file_are_refused(self):
+        rounds = [self.data.captioned(["g1"], "sdg-round-2", "a-"), self.data.captioned(["g1"], "sdg-round-2", "b-")]
+
+        with self.assertRaisesRegex(ValueError, "would replace"):
             self.with_generated(rounds)
 
     def test_the_provenance_lists_each_set_trained_on(self):
