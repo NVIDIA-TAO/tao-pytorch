@@ -1,11 +1,13 @@
-# The op this skill package starts as a Job. Mirrors khai-data-gear/references/ops.yaml; it fills the
-# `generate` step that khai-data-gear lists under "Not built yet" (data generation path).
+# The op this skill package runs in: KHAI's `generate` operation, the step a DEFT round runs after gap analysis when
+# its failure router (khai `route.failures`) chooses generation from the root-cause ledger's advice. The method
+# (khai_pytorch/ops/methods/synthetic/zimage_t2i_v2.py) turns the chosen causes into a quota plan, runs this skill
+# and returns the accepted rows as a `training` dataset snapshot. It mirrors khai-data-gear/references/ops.yaml.
 ops:
   - name: generate
     summary: Generate quota-targeted synthetic PAS pedestrians (Z-Image-Turbo T2I), crop and degrade them to CCTV, keep the verifier-confirmed ones and export training rows.
-    stack: data
+    stack: model
     started_by: [generate]
-    components: [generate.pas.sdg_t2i]
-    inputs: [schema_version, quota_plan, domain_config, out_dir]
-    outputs: [count, manifest_path, run_report]
+    components: [generate.synthetic]
+    inputs: [schema_version, routing, namespace]
+    outputs: [schema_version, count, sample_ids, dataset, provenance]
     methods: [zimage_t2i_v2]

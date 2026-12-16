@@ -189,6 +189,24 @@ def test_lr_pulse_multiplies_the_schedule_for_its_steps_only():
         assert pulsed(step) == pytest.approx(20.0 * plain(step))
 
 
+def test_an_lr_pulse_inside_the_warmup_multiplies_the_warmup_too():
+    """A pulse starting before the warmup ends scales the warmup multiplier on its steps (the config's contract:
+    a multiplier on top of the schedule from start_step)."""
+    from types import SimpleNamespace
+
+    def multiplier(pulse):
+        optim = {"warmup_steps": 50, "scheduler": "cosine", "lr_pulse": pulse}
+        optimizer = torch.optim.AdamW([torch.nn.Parameter(torch.zeros(1))], lr=1.0)
+        return SigLIP2Trainer.build_scheduler(SimpleNamespace(config={"train": {"optim": optim}}), optimizer, 1000).lr_lambdas[0]
+
+    plain, pulsed = multiplier(None), multiplier({"start_step": 40, "steps": 20, "factor": 2.0})
+    for step in (0, 39, 60, 500):
+        assert pulsed(step) == plain(step)
+    for step in (40, 49, 50, 59):
+        assert pulsed(step) == pytest.approx(2.0 * plain(step))
+    assert plain(49) == pytest.approx(1.0)
+
+
 @pytest.mark.parametrize("loss", ["siglip", "metadata_masked", "accessory_masked"])
 def test_shared_training_freezes_vision_and_roundtrips_checkpoint(pack, rows, loss):
     """Full fine-tuning (no LoRA, as the full_finetune preset) of the text tower with the vision tower frozen."""

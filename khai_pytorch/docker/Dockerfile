@@ -24,6 +24,14 @@ COPY dist/*.whl /wheels/
 # khai and khai.op install once (their wheels are in dist/); the base's torch satisfies the extras.
 RUN pip install --no-cache-dir --find-links /wheels "khai-data-services[ops]" "khai-pytorch[ops]"
 
+# The person detector of the synthetic method's pas-sdg run (zimage_t2i_v2): torchvision's Faster R-CNN v2 COCO
+# weights, fetched once here (torch hub checks the digest prefix in the file name), so a generate Job never
+# downloads them.
+ARG FRCNN_WEIGHTS=fasterrcnn_resnet50_fpn_v2_coco-dd69338a.pth
+RUN python3 -c "import torch; torch.hub.load_state_dict_from_url('https://download.pytorch.org/models/${FRCNN_WEIGHTS}', \
+    model_dir='/opt/khai/weights', progress=False, check_hash=True)"
+ENV SDG_FRCNN_WEIGHTS=/opt/khai/weights/${FRCNN_WEIGHTS}
+
 ENV KHAI_STACK=model,data
 
 # The mount points (packs.container.roots in khai's defaults) exist and belong to the non-root user, so a Job

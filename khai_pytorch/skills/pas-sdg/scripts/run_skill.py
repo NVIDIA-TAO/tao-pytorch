@@ -10,8 +10,10 @@ Steps
   1. validate the quota plan (references/quota_plan.schema.json) and check every target is one the planner can make
   2. write OUT/_skill_config/: quotas.json (targets + fillers + the domain's acceptance rules and batch size),
      symlinks natural_dist.json and calib/, copies of the quota plan and domain config
-  3. env: SDG_CONFIG_DIR=OUT/_skill_config, SDG_META_DIR=<guardrails.vocab_dir>; PAS_API_KEY and the generator
-     token_env are only checked for presence, never printed or written
+  3. env: SDG_CONFIG_DIR=OUT/_skill_config, SDG_META_DIR=<guardrails.vocab_dir>; the services' keys (the env vars
+     named by verification_profile.api_key_env and vlm_api_key_env and by the generator's token_env; null = the
+     service takes no key) are only checked for presence, never printed or written. Each key goes only to its
+     own service. A real run then checks that the generator and the verifier answer and take their keys.
   4. python -m sdg_v2.run ... (--smoke = --pilot <guardrails.smoke_pilot_n>, default 10; otherwise --milestone)
      full mode: stops the run once state.json "generated" >= guardrails.max_attempts_per_iter (resumable)
   5. build_report.py --out OUT
@@ -122,11 +124,11 @@ def followup_targets(plan, ver):
     return need
 
 
-def vlm_reachable(url, timeout=8):
-    """(ok, detail): GET {url}/v1/models must answer 200 (Bearer PAS_API_KEY sent when set; never printed)."""
+def vlm_reachable(url, key_env=None, timeout=8):
+    """(ok, detail): GET {url}/v1/models must answer 200 (Bearer $key_env sent when set; never printed)."""
     if not url:
         return False, "vlm_url is empty"
-    key = os.environ.get("PAS_API_KEY")
+    key = os.environ.get(key_env) if key_env else None
     req = urllib.request.Request(url.rstrip("/") + "/v1/models", headers={
         "User-Agent": "pas-sdg-preflight", **({"Authorization": f"Bearer {key}"} if key else {})})
     try:
@@ -144,12 +146,45 @@ def preflight_followups(plan, ver):
     if not need:
         print("[pas-sdg] preflight: no follow-up MCQ targets; vlm_url not needed")
         return
-    ok, detail = vlm_reachable(ver.get("vlm_url"))
+    ok, detail = vlm_reachable(ver.get("vlm_url"), ver.get("vlm_api_key_env"))
     if not ok:
         fail(f"preflight: targets {need} need the follow-up MCQ vLLM, but vlm_url {ver.get('vlm_url')!r} "
              f"is not reachable ({detail} on /v1/models). Point verification_profile.vlm_url at a vLLM serving "
-             "qwen3-vl-30b, or drop these targets from the quota plan. Nothing was generated.")
+             f"{ver.get('vlm_model') or 'qwen3-vl-30b'}, or drop these targets from the quota plan. "
+             "Nothing was generated.")
     print(f"[pas-sdg] preflight: vlm_url reachable ({detail}) for {need}")
+
+
+def service_answers(url, route, key, body=None, timeout=20):
+    """(ok, detail) of one call to a service: ok unless it cannot be reached or refuses the key (HTTP 401 / 403).
+    Another HTTP error is the route's answer to the probe (e.g. an empty image), so the service is up."""
+    headers = {"User-Agent": "pas-sdg-preflight", **({"Authorization": f"Bearer {key}"} if key else {})}
+    data = None if body is None else json.dumps(body).encode()
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url.rstrip("/") + route, data=data, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return True, f"HTTP {r.status}"
+    except urllib.error.HTTPError as e:
+        return e.code not in (401, 403), f"HTTP {e.code}"
+    except Exception as e:  # noqa: BLE001
+        return False, repr(e)[:160]
+
+
+def preflight_services(spec, token_env, ver):
+    """Fail before any generation call when the generator (GET /v1/models) or the verifier (an empty image to
+    /v1/verify_pas, refused without inference) cannot be reached or refuses its key."""
+    urls = spec.partition("=")[2].split(";")[0].split(",")
+    key_env = ver.get("api_key_env")
+    checks = [(url, "/v1/models", token_env, None) for url in urls]
+    checks.append((ver["verify_url"], "/v1/verify_pas", key_env, {"image": "", "mode": "json"}))
+    for url, route, env_name, body in checks:
+        ok, detail = service_answers(url, route, os.environ.get(env_name) if env_name else None, body)
+        if not ok:
+            fail(f"preflight: {url} ({route}) cannot be reached or refuses its key: {detail}. "
+                 "Nothing was generated.")
+    print(f"[pas-sdg] preflight: generator and verifier answer ({len(checks)} services)", flush=True)
 
 
 def gpu_busy(gpu):
@@ -213,7 +248,9 @@ def main():
             print(f"[pas-sdg] warning (dry run): {msg}")
     spec = gen["spec"] + (f";token_env={gen['token_env']}" if gen.get("token_env") else "")
     cmd = [a.python, "-m", "sdg_v2.run", "--out", str(out), "--generator", spec, "--gen-size", gen["gen_size"],
-           "--verify-url", ver["verify_url"], "--vlm-url", ver["vlm_url"], "--det-gpu", str(det["device_gpu"]),
+           "--verify-url", ver["verify_url"], "--verify-key-env", ver.get("api_key_env") or "",
+           "--vlm-url", ver.get("vlm_url") or "", "--vlm-model", ver.get("vlm_model") or "qwen3-vl-30b",
+           "--vlm-key-env", ver.get("vlm_api_key_env") or "", "--det-gpu", str(det["device_gpu"]),
            "--detector-backend", backend, "--seed", str(gen["seed"]),
            "--batch-size", str(domain["guardrails"]["batch_size"])]
     if backend == "fasterrcnn":
@@ -227,7 +264,7 @@ def main():
            "PYTHONPATH": str(HERE) + os.pathsep + os.environ.get("PYTHONPATH", "")}
     if backend == "fasterrcnn":
         env["SDG_FRCNN_WEIGHTS"] = weights
-    need = [ver["api_key_env"]] + ([gen["token_env"]] if gen.get("token_env") else [])
+    need = [name for name in (ver.get("api_key_env"), ver.get("vlm_api_key_env"), gen.get("token_env")) if name]
     missing = [k for k in need if k not in os.environ]
     print("[pas-sdg] config:", cfg)
     print("[pas-sdg] env: SDG_CONFIG_DIR=%s SDG_META_DIR=%s (secrets from env: %s)" % (cfg, vocab, ", ".join(need)))
@@ -238,6 +275,7 @@ def main():
         return
     if missing:
         fail(f"set {', '.join(missing)} in the environment (values are never printed)")
+    preflight_services(spec, gen.get("token_env"), ver)
     if domain["guardrails"].get("require_idle_gpu_for_detector") and not a.skip_gpu_check and gpu_busy(det["device_gpu"]):
         fail(f"detector GPU {det['device_gpu']} is busy; not starting (pick an idle GPU in the domain config)")
 

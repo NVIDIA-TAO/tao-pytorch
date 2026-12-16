@@ -140,7 +140,7 @@ def main():
     os.environ["SDG_META_DIR"] = vocab_dir
     sys.path.insert(0, str(SCRIPTS))
     if not has("numpy", "PIL"):
-        for n in ("patch (a)", "planner on sample quota", "vlm follow-up auth", "fasterrcnn detector checks (5)"):
+        for n in ("patch (a)", "planner on sample quota", "service auth (3)", "fasterrcnn detector checks (5)"):
             skip(n, "needs numpy + Pillow (use an env with torch/torchvision/Pillow/numpy)")
         return report_section(a, work, PY)
     from sdg_v2 import common, degrade, plan, run  # noqa: E402
@@ -155,19 +155,46 @@ def main():
           json.dumps(s))
     print("   example prompt:", jobs[0]["prompt"][:220], "...")
 
-    # vLLM follow-up auth (no network: post_json captured)
+    # service auth (no network: post_json captured): each service gets only its own key (patch c)
     seen = {}
     real_post = run.post_json
-    run.post_json = lambda url, body, headers=None, timeout=600: (seen.update(url=url, headers=headers) or {
+    run.post_json = lambda url, body, headers=None, timeout=600: (seen.update(url=url, headers=headers, body=body) or {
         "choices": [{"logprobs": {"content": [{"top_logprobs": [{"token": "A", "logprob": 0.0}]}]}}]})
-    os.environ["PAS_API_KEY"] = "offline-test-placeholder"
-    ans = run.mcq("http://vlm.invalid", "", "q", "AB")
-    with_key = (seen.get("headers") or {}).get("Authorization") == "Bearer offline-test-placeholder"
-    del os.environ["PAS_API_KEY"]
-    run.mcq("http://vlm.invalid", "", "q", "AB")
+    ans = run.mcq(("http://vlm.invalid", "vlm-model", "vlm-key-placeholder"), "", "q", "AB")
+    with_key = (seen.get("headers") or {}).get("Authorization") == "Bearer vlm-key-placeholder"
+    asked = seen["body"]["model"]
+    run.mcq(("http://vlm.invalid", "vlm-model", None), "", "q", "AB")
+    check("vlm follow-up asks vlm_model and sends its own key only when set", ans == ("A", 1.0) and with_key
+          and asked == "vlm-model" and seen["headers"] is None and seen["url"].endswith("/v1/chat/completions"))
+    calls = []
+    run.post_json = lambda url, body, headers=None, timeout=600: (calls.append((url, headers)) or (
+        {"attributes": {"bottom type": "dress"}} if url.endswith("/v1/verify_pas") else
+        {"choices": [{"logprobs": {"content": [{"top_logprobs": [{"token": "A", "logprob": 0.0}]}]}}]}))
+    vdir = work / "verify_fixture"
+    (vdir / "crops").mkdir(parents=True, exist_ok=True)
+    (vdir / "crops" / "0_cctv.jpg").write_bytes(b"jpeg")
+    vjob = {"cand": 0, "requested": {"bottom type": "dress"}, "slots": {"A": "shirt"}}
+    vargs = argparse.Namespace(diag_hi=False, camera_check=False, verify_url="http://verifier.invalid",
+                               vlm_url="http://vlm.invalid", vlm_model="vlm-model", vlm_key_env="SDG_TEST_VLM_KEY")
+    os.environ["SDG_TEST_VLM_KEY"] = "vlm-key-placeholder"
+    run.verify(vdir, [vjob], {"0": {"degrade": {}}}, vargs, "verifier-key-placeholder", workers=1)
+    keys = {url.rsplit("/v1/", 1)[1]: (headers or {}).get("Authorization") for url, headers in calls}
+    (vdir / "verify.json").unlink()
+    calls.clear()
+    run.verify(vdir, [vjob], {"0": {"degrade": {}}}, vargs, None, workers=1)
+    keyless = calls[0][1]
+    del os.environ["SDG_TEST_VLM_KEY"]
     run.post_json = real_post
-    check("vlm follow-up sends Bearer PAS_API_KEY only when set", ans == ("A", 1.0) and with_key
-          and seen["headers"] is None and seen["url"].endswith("/v1/chat/completions"))
+    check("verifier gets its key, the vlm only its own; a keyless verifier gets no header",
+          keys == {"verify_pas": "Bearer verifier-key-placeholder", "chat/completions": "Bearer vlm-key-placeholder"}
+          and keyless is None, json.dumps(keys))
+    from sdg_v2.generators import make_generator  # noqa: E402
+    gen = make_generator("images-api=http://a.invalid,http://b.invalid;concurrency=3;model=Tongyi-MAI/Z-Image-Turbo;"
+                         "steps=9;guidance=0", "576x1024")
+    check("generator spec: model, steps and guidance are sent; urls and concurrency kept",
+          gen.extra == {"model": "Tongyi-MAI/Z-Image-Turbo", "num_inference_steps": 9, "guidance_scale": 0.0}
+          and gen.urls == ["http://a.invalid", "http://b.invalid"] and gen.concurrency == 3
+          and "Authorization" not in gen.headers, json.dumps(gen.extra))
 
     # 2) fasterrcnn backend (patch b) on CPU: dummy image + optional synthetic person crop
     from sdg_v2.detect_fasterrcnn import DEFAULT_WEIGHTS, FasterRCNNDetector

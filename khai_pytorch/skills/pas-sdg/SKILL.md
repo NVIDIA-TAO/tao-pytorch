@@ -22,7 +22,9 @@ request.
 | accept + export | acceptance rules from the domain config; captions from verified labels | in-process | `sdg_v2/run.py`, `captions.py` | milestone accepted, `--pilot` reached, or `max_attempts_per_iter` |
 | report | per-target table + totals | in-process | `scripts/build_report.py` | - |
 
-The op entry is in `references/ops.yaml` (`generate`, component `generate.pas.sdg_t2i`, method `zimage_t2i_v2`).
+The op entry is in `references/ops.yaml`: KHAI's `generate` operation (component `generate.synthetic`, method
+`zimage_t2i_v2` in `khai_pytorch/ops/methods/synthetic/`) runs this skill for the causes a DEFT round's router
+chooses to generate for, with the services of the gateway's `/model sdg` profile and the DEFT VLM.
 
 ## Inputs & Outputs
 
@@ -31,7 +33,7 @@ The op entry is in `references/ops.yaml` (`generate`, component `generate.pas.sd
 | `quota_plan` | e.g. `configs/sample_quota_plan.json` | schema `references/quota_plan.schema.json` |
 | `domain_config` | `configs/domains/nv_pas_cctv.json` | generator, `optical_profile`, `semantic_profile`, `verification_profile`, `guardrails` |
 | `out_dir` | any absolute path | resumable: re-run the same command |
-| secrets | env `PAS_API_KEY` (+ generator `token_env` if set) | checked for presence only; never printed or written |
+| secrets | the env vars named by `verification_profile.api_key_env` (`PAS_API_KEY`), `vlm_api_key_env` and the generator's `token_env` (null: the service takes no key) | checked for presence only; never printed or written; each key is sent only to its own service |
 
 | Output | Path |
 |---|---|
@@ -67,12 +69,15 @@ never counted toward their quota (use `--smoke` or small milestones for them).
 - `require_idle_gpu_for_detector`: refuses to start if the detector GPU has processes or load.
 - Every image needs at least `min_targets_pass` (2) verified targets and no contradiction (unrequested dress or
   accessory, unconfirmed dress / cropped jacket).
-- The dress / cropped-jacket follow-up checks call `vlm_url` (`/v1/chat/completions`), with `Bearer $PAS_API_KEY`
-  when set. The Lepton verifier does **not** expose that route (404). Without a reachable vLLM those candidates are
+- The dress / cropped-jacket follow-up checks call `vlm_url` (`/v1/chat/completions`) for `vlm_model`, with
+  `Bearer $<vlm_api_key_env>` when it is set (never the verifier's key). The Lepton verifier does **not** expose that route (404). Without a reachable vLLM those candidates are
   dropped as `verify_error`, and the report shows it.
 - Preflight: if the quota plan has a `cropped jacket` or `dress` target (or a class in
   `targeted_followup_classes`, or `camera_check` is on), `GET vlm_url/v1/models` must return 200. Otherwise
   `run_skill.py` exits before any generation call, `--dry-run` included.
+- A real run (not `--dry-run`) also checks the generator (`GET /v1/models`) and the verifier (an empty image to
+  `/v1/verify_pas`, refused before inference) before generating: it stops when one cannot be reached or refuses
+  its key (HTTP 401 / 403).
 - Detector: `fasterrcnn` needs a primary person scoring 0.7 or more (`--det-score`) and also writes bystander boxes
   scoring 0.45 or more (`--det-bystander-score`), so the `other_person` gate (conf >= 0.5) still works. `rfdetr` uses 0.3.
 
@@ -98,12 +103,15 @@ $PY scripts/build_report.py --out <OUT_DIR>
 
 ## Vendored code
 
-`scripts/sdg_v2/` is a copy of `src/augmentation_integration/runs/sdg30k_v2/sdg_v2/` with two patches
+`scripts/sdg_v2/` is a copy of `src/augmentation_integration/runs/sdg30k_v2/sdg_v2/` with three patches
 (`references/vendor_patches.diff`):
 
 - **(a)** `SDG_CONFIG_DIR`: one folder holding `quotas.json`, `natural_dist.json` and `calib/`. When it is unset,
   the original `ROOT/config` and `ROOT/calib` are used.
 - **(b)** `--detector-backend {rfdetr,fasterrcnn}`, `--det-score`, `--det-weights`. It adds
   `detect_fasterrcnn.py`, which writes the same `dets.json` format.
+- **(c)** Each service gets only its own key: `--verify-key-env` (default `PAS_API_KEY`; `''`: the verifier takes
+  none) and `--vlm-key-env` (default none) with `--vlm-model` for the follow-up VLM, which was sent the
+  verifier's key before. `generators.py` also takes `model=NAME` in the generator spec.
 
 The config assets are in `scripts/sdg_v2_assets/`.

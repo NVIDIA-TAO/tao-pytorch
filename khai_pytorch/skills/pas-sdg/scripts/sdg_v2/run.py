@@ -137,13 +137,15 @@ CAMERA_Q = ("Is a security camera device (for example a dome camera or a bullet 
             "image? Answer with the letter only.\nA. yes\nB. no\nAnswer:")
 
 
-def mcq(vlm_url, img_b64, text, letters):
-    body = {"model": "qwen3-vl-30b", "temperature": 0, "max_tokens": 1, "logprobs": True, "top_logprobs": 10,
+def mcq(vlm, img_b64, text, letters):
+    """One letter-answer question to the follow-up VLM: vlm = (url, model, key or None). Skill pas-sdg: the key is
+    the VLM's own (--vlm-key-env), never the verifier's."""
+    url, model, key = vlm
+    body = {"model": model, "temperature": 0, "max_tokens": 1, "logprobs": True, "top_logprobs": 10,
             "messages": [{"role": "user", "content": [
                 {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + img_b64}},
                 {"type": "text", "text": text}]}]}
-    key = os.environ.get("PAS_API_KEY")  # skill pas-sdg: bearer auth for a protected vLLM endpoint
-    r = post_json(vlm_url + "/v1/chat/completions", body, {"Authorization": f"Bearer {key}"} if key else None)
+    r = post_json(url + "/v1/chat/completions", body, {"Authorization": f"Bearer {key}"} if key else None)
     for t in r["choices"][0]["logprobs"]["content"][0]["top_logprobs"]:
         tok = t["token"].strip().rstrip(".")
         if tok in letters:
@@ -152,6 +154,8 @@ def mcq(vlm_url, img_b64, text, letters):
 
 
 def verify(bdir, jobs, framing, args, key, workers=32):
+    """Skill pas-sdg: ``key`` is the verifier's (None: it takes none); the VLM gets its own (--vlm-key-env)."""
+    vlm = (args.vlm_url, args.vlm_model, os.environ[args.vlm_key_env] if args.vlm_key_env else None)
     vpath = bdir / "verify.json"
     res = json.loads(vpath.read_text()) if vpath.exists() else {}
     tasks = [(str(j["cand"]), st, j) for j in jobs if "degrade" in framing.get(str(j["cand"]), {})
@@ -162,14 +166,14 @@ def verify(bdir, jobs, framing, args, key, workers=32):
         b64 = base64.b64encode((bdir / "crops" / f"{c}_{st}.jpg").read_bytes()).decode()
         try:
             out = post_json(args.verify_url + "/v1/verify_pas", {"image": b64, "mode": "json"},
-                            {"Authorization": f"Bearer {key}"})
+                            {"Authorization": f"Bearer {key}"} if key else None)
             if j["requested"]["bottom type"] == "dress" or norm(out["attributes"]["bottom type"]) == "dress":
-                out["dress_mcq"] = mcq(args.vlm_url, b64, DRESS_Q, "ABCD")
-                out["outer_mcq"] = mcq(args.vlm_url, b64, OUTER_Q, "AB")
+                out["dress_mcq"] = mcq(vlm, b64, DRESS_Q, "ABCD")
+                out["outer_mcq"] = mcq(vlm, b64, OUTER_Q, "AB")
             if j["slots"]["A"] == "cropped jacket":
-                out["jacket_mcq"] = mcq(args.vlm_url, b64, JACKET_Q, "ABCDE")
+                out["jacket_mcq"] = mcq(vlm, b64, JACKET_Q, "ABCDE")
             if args.camera_check:
-                out["camera_mcq"] = mcq(args.vlm_url, b64, CAMERA_Q, "AB")
+                out["camera_mcq"] = mcq(vlm, b64, CAMERA_Q, "AB")
             return c, st, out
         except Exception as e:  # noqa: BLE001
             return c, st, {"error": repr(e)[:300]}
@@ -387,6 +391,10 @@ def main():
     ap.add_argument("--gen-size", default="576x1024")
     ap.add_argument("--verify-url", default="http://127.0.0.1:8091")
     ap.add_argument("--vlm-url", default="http://127.0.0.1:8093")
+    # Patch (c), skill pas-sdg: every service gets only its own key; an empty env name = the service takes none.
+    ap.add_argument("--verify-key-env", default="PAS_API_KEY", help="env var of the verifier's key ('' = none)")
+    ap.add_argument("--vlm-model", default="qwen3-vl-30b", help="the model the follow-up VLM is asked for")
+    ap.add_argument("--vlm-key-env", default="", help="env var of the follow-up VLM's key ('' = none)")
     ap.add_argument("--det-gpu", default="1")
     # Patch (b), skill pas-sdg: rfdetr = original warm cdf-pas-detector:0.1.0 container (threshold 0.3, fixed in
     # detect_rfdetr.py); fasterrcnn = in-process torchvision Faster R-CNN v2 COCO (detect_fasterrcnn.py).
@@ -400,7 +408,7 @@ def main():
     ap.add_argument("--weights-json", help="fixed slot weights for every batch (targeted checks), overrides quotas")
     ap.add_argument("--seed", type=int, default=20261203)
     args = ap.parse_args()
-    key = os.environ["PAS_API_KEY"]
+    key = os.environ[args.verify_key_env] if args.verify_key_env else None
     out = ROOT / args.out
     (out / "batches").mkdir(parents=True, exist_ok=True)
     sp = out / "state.json"

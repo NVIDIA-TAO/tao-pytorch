@@ -6,8 +6,9 @@
     stats = gen.generate_batch(jobs, raw_dir)   # writes raw_dir/<cand>.png; skips files that already exist
 
 Spec strings:
-  images-api=URL[,URL...];concurrency=N[;token_env=VAR][;steps=9;guidance=0]
+  images-api=URL[,URL...];concurrency=N[;token_env=VAR][;model=NAME][;steps=9;guidance=0]
       OpenAI-style POST {URL}/v1/images/generations {"prompt", "size", "seed", ...} -> data[0].b64_json.
+      model=NAME is sent as the request's "model" (an endpoint serving several models needs it).
       This is the API of the local servers (cosmos-local/small_t2i_server.py) and of a vLLM-Omni Z-Image endpoint
       (e.g. the Lepton pas-zimage-turbo deployment; there pass steps=9;guidance=0, and the endpoint token through
       token_env). `concurrency` = requests in flight per URL: 2 for a local 1-GPU server, about 1-2 x replicas
@@ -85,5 +86,7 @@ def make_generator(spec, size):
         extra["num_inference_steps"] = int(opts["steps"])
     if "guidance" in opts:
         extra["guidance_scale"] = float(opts["guidance"])
+    if opts.get("model"):
+        extra["model"] = opts["model"]
     token = os.environ.get(opts["token_env"]) if "token_env" in opts else None
     return ImagesAPIGenerator(parts[0].split(","), size, int(opts.get("concurrency", 2)), token, extra)

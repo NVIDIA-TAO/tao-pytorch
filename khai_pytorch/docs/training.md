@@ -17,6 +17,10 @@ Every operation is one Job: `khai-op run --job job.json --inputs DIR --outputs D
 
 The same flows run without a container: `khai-op train|evaluate|infer|export (--pack DIR | --model ID) ...` (`export` reads no data).
 
+**Synthetic rows.** A DEFT `train` request may also name `generated`: the synthetic sets the plan's `generate` steps made so far (khai's `GenerateResult`s). `TrainOp` adds their rows after the selection's (or the `training` snapshot's), links their images beside the training data's, and refuses a set that repeats a sample or an image of the training data, the validation set or another set; `trained_sample_ids` lists the synthetic ids too.
+
+**`generate`.** The model stack also serves the `generate` operation (component `generate.synthetic`, module `synthetic`). Its method `zimage_t2i_v2` (`ops/methods/synthetic/`) turns the causes a round's failure router chose into a quota plan (`pas_quota_plan.py`) and runs the `pas-sdg` skill (`skills/pas-sdg/`) with the Job's services: the image generator and the PAS verifier of the gateway's `/model sdg` profile, and the DEFT VLM for the dress and cropped-jacket checks (without it those causes are left out). Each service gets only its own key, from the Job's environment. The accepted rows come back as a `training` snapshot (`retrieval.identities`) whose sample ids, identities and images carry the round's namespace, so every round's rows can train together. The run's person detector is torchvision's Faster R-CNN v2 (COCO), baked into the image (`SDG_FRCNN_WEIGHTS`).
+
 ### Example: a train Job
 
 `job.json` is a `JobRequest` (`khai.core.cv.container`) whose payload is a `PackJob` (`khai.core.cv.schema.packs`). Relative paths resolve against `--inputs` (checkpoint, datasets) and `--outputs` (`output` is always `"."`):
