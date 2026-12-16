@@ -3,8 +3,9 @@
 """``zimage_t2i_v2``: synthetic PAS pedestrians for the causes a DEFT round generates for, made by the ``pas-sdg`` run.
 
 The request is the round's routing (khai's ``GenerateRequest``): its ``choice`` names the causes (ledger ids and failure
-groups) the round's failure router chose from the root-cause ledger's advice, and ``namespace`` (the segment's name)
-keeps the new rows apart from every other round's. The method:
+groups) the round's failure router sent to generation from the root-cause ledger's advice (the round mines the failures
+of every other cause), and ``namespace`` (the segment's name) keeps the new rows apart from every other round's. The
+method:
 
 1. turns the causes into a quota plan (``pas_quota_plan``: the Job's ``milestone`` and ``count``; dress and cropped
    jacket are left out without a VLM for their follow-up checks);
@@ -32,7 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from khai.core.cv.schema import canonical_role
-from khai.core.cv.vocab import ArtifactSchema, Method, Module, Operation, Role
+from khai.core.cv.vocab import ArtifactSchema, Method, Module, Role
 from khai.op.components.data import read_jsonl
 from khai.op.datasets import get_format
 from khai.op.documents import SCHEMA_VERSION
@@ -60,13 +61,13 @@ class ZImageT2IV2(RegisteredMethod):
         """The round's synthetic rows (``GenerateResult``) for ``request``'s chosen causes.
 
         Nothing is made (``count`` 0, ``dataset`` None, the ``reason`` in the provenance) when the round's routing
-        chose mining, when the run can make none of the causes, or when it accepted no image. Raises ValueError when
-        the params lack a service or the vocabulary, and RuntimeError when the run fails (its exit code; its log is
-        the Job's).
+        sent no cause to generation (every failure went to mining), when the run can make none of the causes, or when
+        it accepted no image. Raises ValueError when the params lack a service or the vocabulary, and RuntimeError when
+        the run fails (its exit code; its log is the Job's).
         """
         choice = request["routing"].get("choice") or {}
-        if choice.get("action") != Operation.GENERATE.value:
-            return nothing(request, {"reason": choice.get("reason") or "the round's routing chose no generation"})
+        if not choice.get("causes"):
+            return nothing(request, {"reason": choice.get("reason") or "the round's routing sent no cause to generation"})
         params, namespace = self.params, request["namespace"]
         base = json.loads(resolve(params["domain_config"]).read_text())
         natural = json.loads(skill_path(base["semantic_profile"]["natural_dist"]).read_text())

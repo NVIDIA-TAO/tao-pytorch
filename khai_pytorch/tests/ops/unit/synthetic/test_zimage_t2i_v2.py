@@ -30,10 +30,17 @@ def params(**override):
     return {**base, "generator": GENERATOR, "verifier": VERIFIER, "vocab_dir": "/data/pas/vocab", **override}
 
 
-def request(names=("shoe color=white", "bottom type=dress"), action="generate", namespace="i2"):
+def request(names=("shoe color=white", "bottom type=dress"), generates=True, namespace="i2"):
+    """A round's routing as khai's failure router writes it: the causes it sends to generation (the round mines the
+    other failures), or none when every failure goes to mining."""
     causes = [{"cause": f"RC-{number:02d}", "name": name, "failures": 4} for number, name in enumerate(names, 1)]
-    choice = {"action": action, "share": 0.8, "reason": "the advised causes hold 80% of the open failures",
-              "causes": causes if action == "generate" else []}
+    if generates:
+        choice = {"actions": ["mine", "generate"], "share": 0.2, "causes": causes,
+                  "reason": "the causes advised generate hold 20% of the open failures: the round generates for them "
+                            "and mines the others"}
+    else:
+        choice = {"actions": ["mine"], "share": 0.0, "causes": [],
+                  "reason": "no cause is advised generate: every failure goes to mining"}
     routing = {"schema_version": 1, "task_profile": "attributes.pas.v1", "report_digest": "b" * 64,
                "rules_digest": "c" * 64, "status": "proposed", "decisions": [], "choice": choice}
     return {"schema_version": 1, "routing": routing, "namespace": namespace}
@@ -101,6 +108,10 @@ class RegistrationTests(unittest.TestCase):
         self.assertIs(registry.get(Module.SYNTHETIC, Method.ZIMAGE_T2I_V2), ZImageT2IV2)
         self.assertEqual(ZImageT2IV2(params()).params["milestone"], 500)
 
+    def test_the_requests_here_are_khais_generate_requests(self):
+        for generates in (True, False):
+            validate_json(request(generates=generates), kind_schemas("generator")[0])
+
     def test_an_invalid_param_is_refused(self):
         for bad in ({"count": 0}, {"exclude": [""]}, {"generator": {"model": "m"}}):
             with self.assertRaises(ValidationError, msg=bad):
@@ -108,12 +119,19 @@ class RegistrationTests(unittest.TestCase):
 
 
 class NothingToMakeTests(unittest.TestCase):
-    def test_a_round_that_mines_makes_nothing_and_runs_nothing(self):
-        result, run, _ = generate(self, action="mine")
+    def test_a_round_that_sends_every_failure_to_mining_makes_nothing_and_runs_nothing(self):
+        result, run, _ = generate(self, generates=False)
 
         self.assertEqual((result["count"], result["dataset"], run.calls), (0, None, []))
-        self.assertIn("80%", result["provenance"]["reason"])
+        self.assertEqual(result["provenance"]["reason"], "no cause is advised generate: every failure goes to mining")
         validate_json(result, kind_schemas("generator")[1])
+
+    def test_a_round_that_also_mines_generates_for_the_causes_sent_to_generation(self):
+        result, run, _ = generate(self, names=("shoe color=white",))
+
+        self.assertEqual(len(run.calls), 1)
+        self.assertEqual([target["target"] for target in run.calls[0]["plan"]["targets"]], ["white"])
+        self.assertEqual((result["count"], result["provenance"]["causes"]), (6, ["RC-01"]))
 
     def test_causes_the_run_cannot_make_are_listed_and_nothing_runs(self):
         result, run, _ = generate(self, names=("bottom type=leggings",))
