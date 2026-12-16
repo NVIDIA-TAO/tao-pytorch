@@ -75,7 +75,8 @@ def main():
     for d in dec.values():
         if not d["accept"]:
             for r in d["reasons"]:
-                rc[r.split("(")[0].split(":")[0] if not r.startswith("only_") else "fewer than 2 targets passed"] += 1
+                # patch (e): an image with one target needs only that one, so not "fewer than 2"
+                rc[r.split("(")[0].split(":")[0] if not r.startswith("only_") else "too few targets passed"] += 1
     L += ["", "## Reject reasons (an image can have several)", "", "| Reason | Images |", "|---|---|"]
     L += [f"| {k} | {v} |" for k, v in rc.most_common()]
     stray = collections.Counter(x for d in dec.values() for r in d["reasons"] if r.startswith("stray")

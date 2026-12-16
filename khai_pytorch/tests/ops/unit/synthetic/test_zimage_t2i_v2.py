@@ -23,11 +23,16 @@ from khai_pytorch.ops.methods.synthetic.zimage_t2i_v2 import ZImageT2IV2
 GENERATOR = {"base_url": "http://127.0.0.1:8091/v1", "model": "Tongyi-MAI/Z-Image-Turbo", "api_key_env": "KHAI_SDG_KEY_G"}
 VERIFIER = {"base_url": "https://verifier.example/", "api_key_env": "KHAI_SDG_KEY_V"}
 VLM = {"base_url": "http://host.docker.internal:8000/v1", "model": "qwen3-vl", "api_key_env": "KHAI_DEFT_API_KEY"}
+# The PeopleNet ONNX file the host puts in the site's models store and names in the params (the run is faked).
+DETECTOR_DIR = tempfile.TemporaryDirectory()  # pylint: disable=consider-using-with
+DETECTOR = Path(DETECTOR_DIR.name) / "resnet34_peoplenet_int8.onnx"
+DETECTOR.write_bytes(b"onnx")
 
 
 def params(**override):
     base = defaults.load({})["methods"]["synthetic"]["zimage_t2i_v2"]
-    return {**base, "generator": GENERATOR, "verifier": VERIFIER, "vocab_dir": "/data/pas/vocab", **override}
+    return {**base, "generator": GENERATOR, "verifier": VERIFIER, "vocab_dir": "/data/pas/vocab",
+            "detector": str(DETECTOR), **override}
 
 
 def request(names=("shoe color=white", "bottom type=dress"), generates=True, namespace="i2"):
@@ -113,7 +118,7 @@ class RegistrationTests(unittest.TestCase):
             validate_json(request(generates=generates), kind_schemas("generator")[0])
 
     def test_an_invalid_param_is_refused(self):
-        for bad in ({"count": 0}, {"exclude": [""]}, {"generator": {"model": "m"}}):
+        for bad in ({"count": 0}, {"exclude": [""]}, {"generator": {"model": "m"}}, {"detector": 3}):
             with self.assertRaises(ValidationError, msg=bad):
                 ZImageT2IV2(params(**bad))
 
@@ -147,6 +152,14 @@ class NothingToMakeTests(unittest.TestCase):
     def test_without_the_datasets_vocabulary_the_job_fails(self):
         with self.assertRaisesRegex(ValueError, "vocab_dir"):
             generate(self, method_params=params(vocab_dir=None))
+
+    def test_without_the_person_detectors_file_the_job_fails_before_it_runs(self):
+        catalog = defaults.load({})["methods"]["synthetic"]["zimage_t2i_v2"]["detector"]  # not prepared by the host
+        for detector in (None, catalog, str(DETECTOR.with_name("missing.onnx"))):
+            run = FakeRun()
+            with self.assertRaisesRegex(ValueError, "person detector's ONNX file", msg=detector):
+                generate(self, method_params=params(detector=detector), run=run)
+            self.assertEqual(run.calls, [])
 
     def test_a_run_that_fails_fails_the_job_with_its_exit_code(self):
         with self.assertRaisesRegex(RuntimeError, "exited 3"):
@@ -188,6 +201,15 @@ class RunConfigTests(unittest.TestCase):
                          ("http://host.docker.internal:8000", "qwen3-vl", "KHAI_DEFT_API_KEY"))
         self.assertEqual((domain["guardrails"]["vocab_dir"], domain["semantic_profile"]["vocab_dir"]),
                          ("/data/pas/vocab", "/data/pas/vocab"))
+
+    def test_the_run_detects_people_with_the_peoplenet_file_the_host_prepared(self):
+        _, run, _ = generate(self)
+        optical = run.calls[0]["domain"]["optical_profile"]
+
+        self.assertEqual(optical["detector_backend"], "peoplenet")
+        peoplenet = optical["detectors"]["peoplenet"]
+        self.assertEqual((peoplenet["model"], peoplenet["device_gpu"]), (str(DETECTOR), "cpu"))
+        self.assertEqual((peoplenet["person_score_thresh"], peoplenet["other_person_thresh"]), (0.7, 0.3))
 
     def test_a_verifier_with_a_model_is_a_chat_vlm_the_run_asks_for_the_attributes(self):
         verifier = {"base_url": "https://vlm.example/v1/", "model": "chat-vlm", "api_key_env": "KHAI_SDG_KEY_V"}

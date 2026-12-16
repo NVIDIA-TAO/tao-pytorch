@@ -6,8 +6,9 @@
     python3 tests/offline_check.py [WORK] [--person-image IMG]
 
 Uses $SDG_META_DIR if set, else a small fixture vocabulary written under WORK. Checks that need numpy + Pillow
-(planner) or torch + torchvision + the Faster R-CNN weights ($SDG_FRCNN_WEIGHTS or the torchvision cache) are
-reported as SKIP when those are missing; every other check runs on a bare Python 3.
+(planner), onnxruntime + the PeopleNet ONNX file ($SDG_PEOPLENET_MODEL) or torch + torchvision + the Faster R-CNN
+weights ($SDG_FRCNN_WEIGHTS or the torchvision cache) are reported as SKIP when those are missing; every other check
+runs on a bare Python 3.
 """
 import argparse
 import json
@@ -140,7 +141,8 @@ def main():
     os.environ["SDG_META_DIR"] = vocab_dir
     sys.path.insert(0, str(SCRIPTS))
     if not has("numpy", "PIL"):
-        for n in ("patch (a)", "planner on sample quota", "service auth (3)", "fasterrcnn detector checks (5)"):
+        for n in ("patch (a)", "planner on sample quota", "service auth (3)", "acceptance (2)",
+                  "peoplenet detector checks (4)", "fasterrcnn detector checks (5)"):
             skip(n, "needs numpy + Pillow (use an env with torch/torchvision/Pillow/numpy)")
         return report_section(a, work, PY)
     from sdg_v2 import common, degrade, plan, run  # noqa: E402
@@ -227,7 +229,34 @@ def main():
           and gen.urls == ["http://a.invalid", "http://b.invalid"] and gen.concurrency == 3
           and "Authorization" not in gen.headers, json.dumps(gen.extra))
 
-    # 2) fasterrcnn backend (patch b) on CPU: dummy image + optional synthetic person crop
+    # acceptance (patch e): an image passes min_targets_pass (2) of its targets, or all of them when it has fewer
+    real_check = run.check
+
+    def judged(results):
+        run.check = lambda j, v: ([{"slot": slot, "pass": ok} for slot, ok in results], [])
+        return run.decide({"cand": 0}, {"0": {"flags": []}}, {"0": {"cctv": {"labels": {}}}})
+    verdicts = [judged(r) for r in ([("C", True)], [("C", False)], [("A", True), ("B", False)],
+                                    [("A", True), ("C", True)], [])]
+    run.check = real_check
+    check("patch (e): one target passes alone, two need two, none never passes",
+          [v["accept"] for v in verdicts] == [True, False, False, True, False],
+          json.dumps([v["reasons"] for v in verdicts]))
+    import run_skill  # noqa: E402
+    sample = json.loads((SKILL / "configs/sample_quota_plan.json").read_text())
+    bottoms = {**sample, "targets": [{"slot": "B", "target": "grey", "count": 10}]}
+    check("a quota plan with no slot A or C target drops require_slot_A_or_C_pass; the sample keeps it",
+          run_skill.build_quotas(sample, domain)["acceptance"]["require_slot_A_or_C_pass"]
+          and not run_skill.build_quotas(bottoms, domain)["acceptance"]["require_slot_A_or_C_pass"])
+
+    # 2) peoplenet backend (patch f) on onnxruntime's CPU: dummy image + optional synthetic person crop
+    model = os.environ.get("SDG_PEOPLENET_MODEL", "")
+    if not has("onnxruntime") or not pathlib.Path(model).is_file():
+        skip("peoplenet detector checks (4)", "needs onnxruntime and the PeopleNet ONNX file in SDG_PEOPLENET_MODEL "
+             f"({'missing: ' + (model or '(unset)') if has('onnxruntime') else 'onnxruntime not installed'})")
+    else:
+        peoplenet_section(a, work, run, domain["optical_profile"]["detectors"]["peoplenet"], model)
+
+    # 3) fasterrcnn backend (patch b) on CPU: dummy image + optional synthetic person crop
     from sdg_v2.detect_fasterrcnn import DEFAULT_WEIGHTS, FasterRCNNDetector
     weights = os.environ.get("SDG_FRCNN_WEIGHTS") or DEFAULT_WEIGHTS
     if not has("torch", "torchvision") or not pathlib.Path(weights).is_file():
@@ -284,8 +313,59 @@ def main():
     return report_section(a, work, PY)
 
 
+def peoplenet_section(a, work, run, settings, model):
+    """PeopleNet (patch f) on the CPU: loads, finds nobody on a gray image, writes dets.json for crop_and_degrade,
+    and keeps a weak bystander for the other_person gate (mocked grids)."""
+    import numpy as np
+    from PIL import Image
+    from sdg_v2 import detect_peoplenet
+    det = detect_peoplenet.PeopleNetDetector(model, settings["person_score_thresh"], settings["bystander_score_thresh"])
+    bdir = work / "peoplenet_fixture" / "batches" / "b0000"
+    (bdir / "raw").mkdir(parents=True, exist_ok=True)
+    (bdir / "dets.json").unlink(missing_ok=True)
+    Image.new("RGB", (576, 1024), (128, 128, 128)).save(bdir / "raw" / "0.png")
+    if a.person_image:
+        im = Image.open(a.person_image).convert("RGB")
+        canvas = Image.new("RGB", (576, 1024), (90, 90, 90))
+        im.thumbnail((400, 800))
+        canvas.paste(im, ((576 - im.width) // 2, (1024 - im.height) // 2))
+        canvas.save(bdir / "raw" / "1.png")
+    det.run(bdir)
+    dets = json.loads((bdir / "dets.json").read_text())
+    check("peoplenet loads and finds no person on a gray image (dets.json format)",
+          dets["0"] == {"size": [576, 1024], "persons": []} and (bdir / "detect.done").read_text() == "peoplenet",
+          json.dumps(dets)[:300])
+    if a.person_image:
+        check("synthetic person detected (peoplenet)", len(dets["1"]["persons"]) >= 1, json.dumps(dets["1"]))
+    framing = run.crop_and_degrade(bdir, [{"cand": int(k)} for k in dets], 1, settings["other_person_thresh"])
+    check("run.crop_and_degrade consumes peoplenet dets.json", set(framing) == set(dets)
+          and framing["0"]["flags"] == ["no_person"], json.dumps({k: v["flags"] for k, v in framing.items()}))
+
+    # the grid decode and merge (mocked model outputs): a person of 4 cells at 0.9, a bystander cell at 0.3 beside
+    # it, a cell at 0.2 (below the bystander threshold)
+    cols, rows = detect_peoplenet.INPUT_W // detect_peoplenet.STRIDE, detect_peoplenet.INPUT_H // detect_peoplenet.STRIDE
+    cov, grid = np.zeros((1, 3, rows, cols), np.float32), np.zeros((1, 12, rows, cols), np.float32)
+
+    def cell(r, c, conf, box):
+        cov[0, 0, r, c] = conf
+        cx, cy = det.centers_x[c], det.centers_y[r]
+        grid[0, 0:4, r, c] = [cx - box[0] / 35, cy - box[1] / 35, box[2] / 35 - cx, box[3] / 35 - cy]
+    for r, c in ((10, 28), (10, 29), (11, 28), (11, 29)):
+        cell(r, c, 0.9, (400, 100, 560, 500))
+    cell(10, 50, 0.3, (760, 120, 900, 480))
+    cell(20, 5, 0.2, (40, 300, 120, 520))
+    real_session = det.session
+    det.session = type("Session", (), {"run": lambda self, names, feed: [cov, grid]})()
+    found = det.detect_image(Image.new("RGB", (960, 544)))
+    det.session = real_session
+    check("peoplenet merges a person's cells and keeps a bystander >= 0.25; a primary needs >= 0.7",
+          [(p["conf"], p["xyxy"]) for p in found["persons"]] == [(0.9, [400.0, 100.0, 560.0, 500.0]),
+                                                                 (0.3, [760.0, 120.0, 900.0, 480.0])],
+          json.dumps(found))
+
+
 def report_section(a, work, PY):
-    # 3) build_report on a mocked batch
+    # 4) build_report on a mocked batch
     out = work / "report_fixture"
     b = out / "batches" / "b0000"
     b.mkdir(parents=True, exist_ok=True)

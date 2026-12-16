@@ -8,7 +8,8 @@
 
 Steps
   1. validate the quota plan (references/quota_plan.schema.json) and check every target is one the planner can make
-  2. write OUT/_skill_config/: quotas.json (targets + fillers + the domain's acceptance rules and batch size),
+  2. write OUT/_skill_config/: quotas.json (targets + fillers + the domain's acceptance rules and batch size; a plan
+     with no slot A or C target drops require_slot_A_or_C_pass, which no image of it could meet),
      symlinks natural_dist.json and calib/, copies of the quota plan and domain config
   3. env: SDG_CONFIG_DIR=OUT/_skill_config, SDG_META_DIR=<guardrails.vocab_dir>; the services' keys (the env vars
      named by verification_profile.api_key_env and vlm_api_key_env and by the generator's token_env; null = the
@@ -107,7 +108,9 @@ def build_quotas(plan, domain):
             Q[QUOTA_KEY[s]][f] = M
     if Q["slot_A_plus"]["beige"] > M - Q["slot_A"]["dress"]:
         fail("A+ beige quota exceeds the non-dress images")
-    Q["acceptance"] = domain["verification_profile"]["acceptance"]
+    Q["acceptance"] = dict(domain["verification_profile"]["acceptance"])
+    if not any(t["slot"] in ("A", "C") for t in plan["targets"]):   # no image of the plan has an A or C target
+        Q["acceptance"]["require_slot_A_or_C_pass"] = False
     Q["batch_size"] = int(domain["guardrails"]["batch_size"])
     return Q
 
@@ -250,6 +253,15 @@ def main():
             if not a.dry_run:
                 fail(msg)
             print(f"[pas-sdg] warning (dry run): {msg}")
+    model = None
+    if backend == "peoplenet":    # null -> $SDG_PEOPLENET_MODEL (detect_peoplenet.py)
+        model = expand(det.get("model"), "detectors.peoplenet.model") or os.environ.get("SDG_PEOPLENET_MODEL", "")
+        if not pathlib.Path(model).is_file():
+            msg = (f"PeopleNet model not found: {model or '(unset)'} (set SDG_PEOPLENET_MODEL or "
+                   "detectors.peoplenet.model)")
+            if not a.dry_run:
+                fail(msg)
+            print(f"[pas-sdg] warning (dry run): {msg}")
     spec = gen["spec"] + (f";token_env={gen['token_env']}" if gen.get("token_env") else "")
     cmd = [a.python, "-m", "sdg_v2.run", "--out", str(out), "--generator", spec, "--gen-size", gen["gen_size"],
            "--verify-url", ver["verify_url"], "--verify-key-env", ver.get("api_key_env") or "",
@@ -260,7 +272,12 @@ def main():
            "--batch-size", str(domain["guardrails"]["batch_size"])]
     if backend == "fasterrcnn":
         cmd += ["--det-score", str(det["person_score_thresh"]), "--det-weights", weights,
-                "--det-bystander-score", str(det.get("bystander_score_thresh", 0.45))]
+                "--det-bystander-score", str(det.get("bystander_score_thresh", 0.45)),
+                "--det-other-person", str(det.get("other_person_thresh", 0.5))]
+    if backend == "peoplenet":
+        cmd += ["--det-score", str(det["person_score_thresh"]), "--det-model", model,
+                "--det-bystander-score", str(det["bystander_score_thresh"]),
+                "--det-other-person", str(det["other_person_thresh"])]
     cmd += (["--pilot", str(domain["guardrails"].get("smoke_pilot_n", 10))] if a.smoke
             else ["--milestone", str(plan["milestone"])])
     cmd += ["--diag-hi"] * bool(ver.get("diag_hi")) + ["--camera-check"] * bool(ver.get("camera_check"))
@@ -281,7 +298,8 @@ def main():
     if missing:
         fail(f"set {', '.join(missing)} in the environment (values are never printed)")
     preflight_services(spec, gen.get("token_env"), ver)
-    if domain["guardrails"].get("require_idle_gpu_for_detector") and not a.skip_gpu_check and gpu_busy(det["device_gpu"]):
+    if (domain["guardrails"].get("require_idle_gpu_for_detector") and not a.skip_gpu_check
+            and str(det["device_gpu"]) != "cpu" and gpu_busy(det["device_gpu"])):
         fail(f"detector GPU {det['device_gpu']} is busy; not starting (pick an idle GPU in the domain config)")
 
     max_att = None if a.smoke else int(domain["guardrails"]["max_attempts_per_iter"])

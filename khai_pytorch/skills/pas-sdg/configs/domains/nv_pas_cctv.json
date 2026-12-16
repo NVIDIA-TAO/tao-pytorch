@@ -11,14 +11,22 @@
     "seed": 20261203
   },
   "optical_profile": {
-    "detector_backend": "fasterrcnn",
+    "detector_backend": "peoplenet",
     "detectors": {
+      "peoplenet": {
+        "person_score_thresh": 0.7,
+        "bystander_score_thresh": 0.25,
+        "other_person_thresh": 0.3,
+        "model": null,
+        "device_gpu": "cpu",
+        "_model_note": "NVIDIA TAO PeopleNet, ngc://nvidia/tao/peoplenet:pruned_quantized_decrypted_v2.3.4, file resnet34_peoplenet_int8.onnx, run on onnxruntime's CPU. null = $SDG_PEOPLENET_MODEL; KHAI's generate op sets the path of the copy in the site's models store. A path here may use ${VAR}. Its coverage scores a partly hidden bystander about 0.3, so other_person_thresh is 0.3, not Faster R-CNN's 0.5; the false boxes seen in sample images (traffic lights, signs) stayed below 0.5 and away from the person."
+      },
       "fasterrcnn": {
         "person_score_thresh": 0.7,
         "bystander_score_thresh": 0.45,
         "weights": null,
         "device_gpu": "0",
-        "_weights_note": "null = $SDG_FRCNN_WEIGHTS, else torchvision's cache file $TORCH_HOME/hub/checkpoints/fasterrcnn_resnet50_fpn_v2_coco-dd69338a.pth (TORCH_HOME defaults to ~/.cache/torch). A path here may use ${VAR}."
+        "_weights_note": "null = $SDG_FRCNN_WEIGHTS, else torchvision's cache file $TORCH_HOME/hub/checkpoints/fasterrcnn_resnet50_fpn_v2_coco-dd69338a.pth (TORCH_HOME defaults to ~/.cache/torch). A path here may use ${VAR}. The KHAI image ships no weights for it: it is an alternative for a site that supplies them."
       },
       "rfdetr": {
         "person_score_thresh": 0.3,
@@ -28,7 +36,7 @@
       }
     },
     "crop": {
-      "_doc": "Fixed in sdg_v2/run.py crop_and_degrade; listed for reference, not read by the code.",
+      "_doc": "Fixed in sdg_v2/run.py crop_and_degrade; listed for reference, not read by the code (the other_person confidence is the detector's other_person_thresh, 0.5 when it names none).",
       "pad_frac": 0.04,
       "head_feet_cut_px": 3,
       "other_person_min_conf": 0.5,

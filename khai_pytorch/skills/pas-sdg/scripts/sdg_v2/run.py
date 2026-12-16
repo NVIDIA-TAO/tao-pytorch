@@ -85,7 +85,9 @@ class Detector:
         subprocess.run(["docker", "rm", "-f", self.name], capture_output=True)
 
 
-def crop_and_degrade(bdir, jobs, seed):
+def crop_and_degrade(bdir, jobs, seed, other_person=0.5):
+    # Patch (f), skill pas-sdg: other_person = the confidence a second box needs for the other_person gate (0.5 as
+    # before; PeopleNet scores a partly hidden bystander lower than Faster R-CNN, so its domain config sets 0.3).
     dets = json.loads((bdir / "dets.json").read_text())
     framing_path = bdir / "framing.json"
     framing = json.loads(framing_path.read_text()) if framing_path.exists() else {}
@@ -106,7 +108,7 @@ def crop_and_degrade(bdir, jobs, seed):
         for o in d["persons"][1:]:
             ox1, oy1, ox2, oy2 = o["xyxy"]
             inter = max(0, min(ox2, cx2) - max(ox1, cx1)) * max(0, min(oy2, cy2) - max(oy1, cy1))
-            if o["conf"] >= 0.5 and inter >= 0.25 * (ox2 - ox1) * (oy2 - oy1):
+            if o["conf"] >= other_person and inter >= 0.25 * (ox2 - ox1) * (oy2 - oy1):
                 flags.append("other_person")
                 break
         hi = Image.open(bdir / "raw" / f"{c}.png").convert("RGB").crop(tuple(round(v) for v in (cx1, cy1, cx2, cy2)))
@@ -301,7 +303,9 @@ def decide(j, framing, ver):
     res, contra = check(j, v)
     n_pass = sum(r["pass"] for r in res)
     reasons = list(contra)
-    if n_pass < Q["acceptance"]["min_targets_pass"]:
+    # Patch (e), skill pas-sdg: an image passes min_targets_pass of its targets, or all of them when it has fewer (a
+    # quota plan with one slot gives every image one target); an image without a target still fails.
+    if n_pass < min(Q["acceptance"]["min_targets_pass"], max(len(res), 1)):
         reasons.append(f"only_{n_pass}_of_{len(res)}_targets")
     if Q["acceptance"]["require_slot_A_or_C_pass"] and not any(r["pass"] for r in res if r["slot"] in ("A", "C")):
         reasons.append("no_slot_A_or_C_pass")
@@ -437,11 +441,15 @@ def main():
     ap.add_argument("--det-gpu", default="1")
     # Patch (b), skill pas-sdg: rfdetr = original warm cdf-pas-detector:0.1.0 container (threshold 0.3, fixed in
     # detect_rfdetr.py); fasterrcnn = in-process torchvision Faster R-CNN v2 COCO (detect_fasterrcnn.py).
-    ap.add_argument("--detector-backend", choices=["rfdetr", "fasterrcnn"], default="rfdetr")
-    ap.add_argument("--det-score", type=float, default=0.7, help="fasterrcnn primary-subject score threshold")
+    # Patch (f): peoplenet = in-process NVIDIA TAO PeopleNet ONNX on onnxruntime's CPU (detect_peoplenet.py).
+    ap.add_argument("--detector-backend", choices=["rfdetr", "fasterrcnn", "peoplenet"], default="rfdetr")
+    ap.add_argument("--det-score", type=float, default=0.7, help="fasterrcnn/peoplenet primary-subject score threshold")
     ap.add_argument("--det-bystander-score", type=float, default=0.45,
-                    help="fasterrcnn: also keep person boxes >= this for the other_person gate")
+                    help="fasterrcnn/peoplenet: also keep person boxes >= this for the other_person gate")
     ap.add_argument("--det-weights", default=None, help="fasterrcnn checkpoint (default: SDG_FRCNN_WEIGHTS or the local COCO checkpoint)")
+    ap.add_argument("--det-model", default=None, help="peoplenet ONNX file (default: SDG_PEOPLENET_MODEL)")
+    ap.add_argument("--det-other-person", type=float, default=0.5,
+                    help="the confidence a second person box needs to flag other_person")
     ap.add_argument("--diag-hi", action="store_true", help="also verify crop_hi (diagnostics only)")
     ap.add_argument("--camera-check", action="store_true", help="ask the VLM whether a camera device is visible")
     ap.add_argument("--weights-json", help="fixed slot weights for every batch (targeted checks), overrides quotas")
@@ -507,6 +515,9 @@ def main():
             from .detect_fasterrcnn import DEFAULT_WEIGHTS, FasterRCNNDetector
             det = FasterRCNNDetector(args.det_gpu, args.det_weights or DEFAULT_WEIGHTS, args.det_score,
                                      args.det_bystander_score)
+        elif args.detector_backend == "peoplenet":  # patch (f)
+            from .detect_peoplenet import DEFAULT_MODEL, PeopleNetDetector
+            det = PeopleNetDetector(args.det_model or DEFAULT_MODEL, args.det_score, args.det_bystander_score)
         else:
             det = Detector(out, args.det_gpu)
         try:
@@ -519,7 +530,7 @@ def main():
                 det.run(bdir)
                 T["detect_s"] = round(time.time() - t, 1)
                 t2 = time.time()
-                framing = crop_and_degrade(bdir, jobs, args.seed + b)
+                framing = crop_and_degrade(bdir, jobs, args.seed + b, args.det_other_person)
                 T["crop_degrade_s"] = round(time.time() - t2, 1)
                 busy["prepare"] += time.time() - t
                 q_ver.put((b, bdir, jobs, framing, T))

@@ -10,18 +10,20 @@ method:
 1. turns the causes into a quota plan (``pas_quota_plan``: the Job's ``milestone`` and ``count``; dress and cropped
    jacket are left out without a VLM for their follow-up checks);
 2. writes the run's domain config: the Job's ``domain_config`` with the Job's services (the gateway's ``/model sdg``
-   generator and verifier, the DEFT VLM), the dataset's PAS vocabulary (``vocab_dir``) and a seed of the namespace.
-   A verifier with a ``model`` is a chat VLM the run asks for the attributes (``verify_model``); without one it is a
-   ``/v1/verify_pas`` service;
+   generator and verifier, the DEFT VLM), its person detector (``detector``), the dataset's PAS vocabulary
+   (``vocab_dir``) and a seed of the namespace. A verifier with a ``model`` is a chat VLM the run asks for the
+   attributes (``verify_model``); without one it is a ``/v1/verify_pas`` service;
 3. runs ``skills/pas-sdg/scripts/run_skill.py`` in the Job's workspace (a pilot of ``candidates`` when set). The run
    checks that the generator and the verifier answer before it generates, then generates, crops, degrades and
    verifies the images and keeps the ones the verifier confirms;
 4. returns the kept rows as a ``training`` snapshot in the PAS rows' format (``retrieval.identities``), every
    ``sample_id``, ``identity`` and image under the namespace, and the run's numbers in the provenance.
 
-The run needs torch for its person detector (Faster R-CNN; the image sets ``SDG_FRCNN_WEIGHTS``) and the Job's GPU.
-A service's key is read only by the run, from the Job's environment (the endpoint's ``api_key_env``), and is sent
-only to that service: it is never part of the request, the result or the log.
+The run's person detector is NVIDIA TAO PeopleNet, an ONNX file run on onnxruntime's CPU: the host downloads it into
+the site's models store for a plan that generates and passes its path (``detector``; the image ships no detector
+weights). Nothing in the run uses the Job's GPU. A service's key is read only by the run, from the Job's environment
+(the endpoint's ``api_key_env``), and is sent only to that service: it is never part of the request, the result or the
+log.
 """
 import json
 import re
@@ -84,6 +86,10 @@ class ZImageT2IV2(RegisteredMethod):
             raise ValueError(f"zimage_t2i_v2 needs the SDG profile's {' and '.join(missing)}: set them with /model sdg")
         if not params.get("vocab_dir"):
             raise ValueError("zimage_t2i_v2 needs the dataset's PAS vocabulary (vocab_dir)")
+        detector = params.get("detector")
+        if not (isinstance(detector, str) and Path(detector).is_file()):
+            raise ValueError(f"zimage_t2i_v2 needs its person detector's ONNX file (detector), not {detector!r}: the "
+                             "host puts NVIDIA TAO PeopleNet in the site's models store for a plan that generates")
         workspace = Path(context.workspace)
         out, plan_path, domain_path = workspace / "pas-sdg", workspace / "quota_plan.json", workspace / "domain.json"
         seed = params["seed"] + zlib.crc32(namespace.encode()) % SEED_RANGE
@@ -106,7 +112,7 @@ class ZImageT2IV2(RegisteredMethod):
                 "sample_ids": [row["sample_id"] for row in rows], "dataset": dataset, "provenance": numbers}
 
     def domain(self, base: Mapping[str, Any], seed: int) -> dict[str, Any]:
-        """The run's domain config: ``base`` with the Job's services, vocabulary, seed and pilot size."""
+        """The run's domain config: ``base`` with the Job's services, detector, vocabulary, seed and pilot size."""
         params = self.params
         generator, verifier, vlm = params["generator"], params["verifier"], params.get("vlm") or {}
         options = [part for part in base["generator"]["spec"].split(";")[1:] if not part.startswith("model=")]
@@ -120,9 +126,13 @@ class ZImageT2IV2(RegisteredMethod):
                         "vlm_api_key_env": vlm.get("api_key_env")}
         guardrails = {**base["guardrails"], "vocab_dir": vocab,
                       **({"smoke_pilot_n": params["candidates"]} if params.get("candidates") else {})}
+        optical = base["optical_profile"]
+        peoplenet = {**optical["detectors"]["peoplenet"], "model": params["detector"]}
         return {**base, "generator": {**base["generator"], "spec": spec, "token_env": generator.get("api_key_env"),
                                       "seed": seed},
                 "semantic_profile": {**base["semantic_profile"], "vocab_dir": vocab},
+                "optical_profile": {**optical, "detector_backend": "peoplenet",
+                                    "detectors": {**optical["detectors"], "peoplenet": peoplenet}},
                 "verification_profile": verification, "guardrails": guardrails}
 
 
