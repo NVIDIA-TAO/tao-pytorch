@@ -149,11 +149,18 @@ def service_url(url: str) -> str:
 
 
 def run_numbers(report: Mapping[str, Any]) -> dict[str, Any]:
-    """What the run did: images kept, attempts, pass rate and, per target, accepted / attempts / the main drop."""
+    """What the run did: images kept, attempts and their pass rate (kept of attempted); the verifier's share:
+    ``verified``, the images it judged (kept or rejected; not those dropped before it, by the generator, the person
+    detector's framing check or a verifier error), and ``verifier_pass_rate``, the share of them it confirmed (None
+    when it judged none); and, per target, accepted / attempts / the main drop."""
     per_target = [{key: target[key] for key in ("slot", "value", "accepted", "attempts", "main_drop_reason")
                    if key in target} for target in report.get("per_target") or ()]
+    stages = report.get("stage_counts") or {}
+    accepted = stages.get("accepted", 0)
+    verified = accepted + stages.get("verified_rejected", 0)
     return {"images": report.get("unique_accepted_images", 0), "attempts": report.get("total_attempts"),
-            "pass_rate": report.get("overall_pass_rate"), "per_target": per_target}
+            "pass_rate": report.get("overall_pass_rate"), "verified": verified,
+            "verifier_pass_rate": round(accepted / verified, 4) if verified else None, "per_target": per_target}
 
 
 def namespaced(row: Mapping[str, Any], namespace: str) -> dict[str, Any]:

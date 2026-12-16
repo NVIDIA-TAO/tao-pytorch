@@ -67,7 +67,10 @@ class FakeRun:
                              "text_accessory_ids": [], "is_augmented": True})
         if rows:
             (out / "train_sdg_v2.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+        # 10 attempts: the verifier rejects 3, the person detector's framing check drops the rest it does not keep
+        stages = {"accepted": self.accepted, "verified_rejected": 3, "framing_drop": 7 - self.accepted}
         report = {"unique_accepted_images": self.accepted, "total_attempts": 10, "overall_pass_rate": self.accepted / 10,
+                  "stage_counts": stages,
                   "per_target": [{"slot": "C", "value": "white", "accepted": self.accepted, "attempts": 10,
                                   "main_drop_reason": "read as 'grey'", "target": 4}]}
         (out / "run_report.json").write_text(json.dumps(report))
@@ -136,7 +139,18 @@ class NothingToMakeTests(unittest.TestCase):
 
         self.assertEqual((result["count"], result["dataset"]), (0, None))
         self.assertEqual(result["provenance"]["run"]["attempts"], 10)
+        self.assertEqual((result["provenance"]["run"]["verified"], result["provenance"]["run"]["verifier_pass_rate"]),
+                         (3, 0.0))
         self.assertIn("no image", result["provenance"]["reason"])
+
+    def test_the_verifiers_pass_rate_counts_only_the_images_it_judged(self):
+        result, _, _ = generate(self, run=FakeRun(accepted=2))
+
+        run = result["provenance"]["run"]
+        # 2 kept of 10 attempted; the verifier judged 5 (2 kept, 3 rejected): the framing drops never reached it
+        self.assertEqual((run["images"], run["pass_rate"], run["verified"], run["verifier_pass_rate"]), (2, 0.2, 5, 0.4))
+        # a report without stage counts: the verifier's numbers are unknown, not zero
+        self.assertEqual((module.run_numbers({})["verified"], module.run_numbers({})["verifier_pass_rate"]), (0, None))
 
 
 class RunConfigTests(unittest.TestCase):
