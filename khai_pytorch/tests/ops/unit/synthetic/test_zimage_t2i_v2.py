@@ -150,12 +150,20 @@ class RunConfigTests(unittest.TestCase):
         self.assertIn(";steps=9;guidance=0", spec)
         self.assertEqual(domain["generator"]["token_env"], "KHAI_SDG_KEY_G")
         verification = domain["verification_profile"]
-        self.assertEqual((verification["verify_url"], verification["api_key_env"]),
-                         ("https://verifier.example", "KHAI_SDG_KEY_V"))
+        self.assertEqual((verification["verify_url"], verification["api_key_env"], verification["verify_model"]),
+                         ("https://verifier.example", "KHAI_SDG_KEY_V", ""))  # a /v1/verify_pas service
         self.assertEqual((verification["vlm_url"], verification["vlm_model"], verification["vlm_api_key_env"]),
                          ("http://host.docker.internal:8000", "qwen3-vl", "KHAI_DEFT_API_KEY"))
         self.assertEqual((domain["guardrails"]["vocab_dir"], domain["semantic_profile"]["vocab_dir"]),
                          ("/data/pas/vocab", "/data/pas/vocab"))
+
+    def test_a_verifier_with_a_model_is_a_chat_vlm_the_run_asks_for_the_attributes(self):
+        verifier = {"base_url": "https://vlm.example/v1/", "model": "chat-vlm", "api_key_env": "KHAI_SDG_KEY_V"}
+        _, run, _ = generate(self, method_params=params(verifier=verifier))
+        verification = run.calls[0]["domain"]["verification_profile"]
+
+        self.assertEqual((verification["verify_url"], verification["verify_model"], verification["api_key_env"]),
+                         ("https://vlm.example", "chat-vlm", "KHAI_SDG_KEY_V"))
 
     def test_a_keyless_service_gets_no_key_name(self):
         keyless = {key: value for key, value in GENERATOR.items() if key != "api_key_env"}

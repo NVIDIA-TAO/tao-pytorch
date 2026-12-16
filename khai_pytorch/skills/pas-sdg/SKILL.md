@@ -18,7 +18,7 @@ request.
 | generate | Z-Image-Turbo, OpenAI images API (`/v1/images/generations`) | remote endpoint | `sdg_v2/generators.py` | - (3 retries per image; failures count as `not_generated`) |
 | detect + crop | person box, 4% pad; drop `no_person`, `feet_cut`, `head_cut`, `other_person` | `fasterrcnn` in-process, or `rfdetr` Docker | `sdg_v2/detect_fasterrcnn.py` / `detect_rfdetr.py` | detector error |
 | degrade | height, JPEG quality, sharpness copied from a random real benchmark crop | in-process | `sdg_v2/degrade.py` + `calib/` | - |
-| verify | `/v1/verify_pas` json; follow-up MCQ for dress / cropped jacket on the verifier's vLLM | remote endpoint | `sdg_v2/run.py` | - |
+| verify | `/v1/verify_pas` json, or a chat VLM asked for the same answer (`verify_model`, patch (d)); follow-up MCQ for dress / cropped jacket on the `vlm_url` VLM | remote endpoint | `sdg_v2/run.py` | - |
 | accept + export | acceptance rules from the domain config; captions from verified labels | in-process | `sdg_v2/run.py`, `captions.py` | milestone accepted, `--pilot` reached, or `max_attempts_per_iter` |
 | report | per-target table + totals | in-process | `scripts/build_report.py` | - |
 
@@ -76,7 +76,7 @@ never counted toward their quota (use `--smoke` or small milestones for them).
   `targeted_followup_classes`, or `camera_check` is on), `GET vlm_url/v1/models` must return 200. Otherwise
   `run_skill.py` exits before any generation call, `--dry-run` included.
 - A real run (not `--dry-run`) also checks the generator (`GET /v1/models`) and the verifier (an empty image to
-  `/v1/verify_pas`, refused before inference) before generating: it stops when one cannot be reached or refuses
+  `/v1/verify_pas`, refused before inference; a chat VLM verifier: `GET /v1/models`) before generating: it stops when one cannot be reached or refuses
   its key (HTTP 401 / 403).
 - Detector: `fasterrcnn` needs a primary person scoring 0.7 or more (`--det-score`) and also writes bystander boxes
   scoring 0.45 or more (`--det-bystander-score`), so the `other_person` gate (conf >= 0.5) still works. `rfdetr` uses 0.3.
@@ -103,7 +103,7 @@ $PY scripts/build_report.py --out <OUT_DIR>
 
 ## Vendored code
 
-`scripts/sdg_v2/` is a copy of `src/augmentation_integration/runs/sdg30k_v2/sdg_v2/` with three patches
+`scripts/sdg_v2/` is a copy of `src/augmentation_integration/runs/sdg30k_v2/sdg_v2/` with four patches
 (`references/vendor_patches.diff`):
 
 - **(a)** `SDG_CONFIG_DIR`: one folder holding `quotas.json`, `natural_dist.json` and `calib/`. When it is unset,
@@ -113,5 +113,10 @@ $PY scripts/build_report.py --out <OUT_DIR>
 - **(c)** Each service gets only its own key: `--verify-key-env` (default `PAS_API_KEY`; `''`: the verifier takes
   none) and `--vlm-key-env` (default none) with `--vlm-model` for the follow-up VLM, which was sent the
   verifier's key before. `generators.py` also takes `model=NAME` in the generator spec.
+- **(d)** `--verify-model` (`verification_profile.verify_model`; empty: a `/v1/verify_pas` service): the
+  verifier is an OpenAI chat endpoint, and `vlm_verify` asks that VLM for every attribute (one value from the
+  dataset's vocabulary, or null) and the accessories as `<color> <item>` phrases, as JSON read into the
+  `/v1/verify_pas` answer's shape, so the checks and labels are unchanged. The follow-up MCQs read the reply's
+  letter when the VLM returns no logprobs (a hosted model that ignores them).
 
 The config assets are in `scripts/sdg_v2_assets/`.

@@ -103,6 +103,8 @@
     "verify_url": "https://ifpty3jw-pas-pseudo-labeling.xenon.lepton.run",
     "verify_route": "/v1/verify_pas",
     "verify_mode": "json",
+    "verify_model": "",
+    "_verify_model_note": "Patch (d): empty = verify_url is a /v1/verify_pas service; a model name = verify_url is an OpenAI chat endpoint (/v1/chat/completions) and that VLM is asked for every attribute (one vocabulary value each) and the accessories, as JSON. Bearer $api_key_env is sent when set.",
     "api_key_env": "PAS_API_KEY",
     "vlm_url": "http://127.0.0.1:8093",
     "vlm_model": "qwen3-vl-30b",

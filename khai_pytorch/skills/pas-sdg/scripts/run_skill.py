@@ -174,11 +174,15 @@ def service_answers(url, route, key, body=None, timeout=20):
 
 def preflight_services(spec, token_env, ver):
     """Fail before any generation call when the generator (GET /v1/models) or the verifier (an empty image to
-    /v1/verify_pas, refused without inference) cannot be reached or refuses its key."""
+    /v1/verify_pas, refused without inference; a chat VLM verifier, verify_model set: GET /v1/models) cannot be
+    reached or refuses its key."""
     urls = spec.partition("=")[2].split(";")[0].split(",")
     key_env = ver.get("api_key_env")
     checks = [(url, "/v1/models", token_env, None) for url in urls]
-    checks.append((ver["verify_url"], "/v1/verify_pas", key_env, {"image": "", "mode": "json"}))
+    if ver.get("verify_model"):
+        checks.append((ver["verify_url"], "/v1/models", key_env, None))
+    else:
+        checks.append((ver["verify_url"], "/v1/verify_pas", key_env, {"image": "", "mode": "json"}))
     for url, route, env_name, body in checks:
         ok, detail = service_answers(url, route, os.environ.get(env_name) if env_name else None, body)
         if not ok:
@@ -249,6 +253,7 @@ def main():
     spec = gen["spec"] + (f";token_env={gen['token_env']}" if gen.get("token_env") else "")
     cmd = [a.python, "-m", "sdg_v2.run", "--out", str(out), "--generator", spec, "--gen-size", gen["gen_size"],
            "--verify-url", ver["verify_url"], "--verify-key-env", ver.get("api_key_env") or "",
+           "--verify-model", ver.get("verify_model") or "",
            "--vlm-url", ver.get("vlm_url") or "", "--vlm-model", ver.get("vlm_model") or "qwen3-vl-30b",
            "--vlm-key-env", ver.get("vlm_api_key_env") or "", "--det-gpu", str(det["device_gpu"]),
            "--detector-backend", backend, "--seed", str(gen["seed"]),

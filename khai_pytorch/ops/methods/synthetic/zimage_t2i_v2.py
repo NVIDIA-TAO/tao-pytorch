@@ -9,7 +9,9 @@ keeps the new rows apart from every other round's. The method:
 1. turns the causes into a quota plan (``pas_quota_plan``: the Job's ``milestone`` and ``count``; dress and cropped
    jacket are left out without a VLM for their follow-up checks);
 2. writes the run's domain config: the Job's ``domain_config`` with the Job's services (the gateway's ``/model sdg``
-   generator and verifier, the DEFT VLM), the dataset's PAS vocabulary (``vocab_dir``) and a seed of the namespace;
+   generator and verifier, the DEFT VLM), the dataset's PAS vocabulary (``vocab_dir``) and a seed of the namespace.
+   A verifier with a ``model`` is a chat VLM the run asks for the attributes (``verify_model``); without one it is a
+   ``/v1/verify_pas`` service;
 3. runs ``skills/pas-sdg/scripts/run_skill.py`` in the Job's workspace (a pilot of ``candidates`` when set). The run
    checks that the generator and the verifier answer before it generates, then generates, crops, degrades and
    verifies the images and keeps the ones the verifier confirms;
@@ -111,7 +113,7 @@ class ZImageT2IV2(RegisteredMethod):
                          *([f"model={generator['model']}"] if generator.get("model") else [])])
         vocab = str(Path(params["vocab_dir"]).expanduser())
         verification = {**base["verification_profile"], "verify_url": service_url(verifier["base_url"]),
-                        "api_key_env": verifier.get("api_key_env"),
+                        "api_key_env": verifier.get("api_key_env"), "verify_model": verifier.get("model") or "",
                         "vlm_url": service_url(vlm["base_url"]) if vlm.get("base_url") else "",
                         "vlm_model": vlm.get("model") or base["verification_profile"].get("vlm_model"),
                         "vlm_api_key_env": vlm.get("api_key_env")}

@@ -174,7 +174,7 @@ def main():
     (vdir / "crops").mkdir(parents=True, exist_ok=True)
     (vdir / "crops" / "0_cctv.jpg").write_bytes(b"jpeg")
     vjob = {"cand": 0, "requested": {"bottom type": "dress"}, "slots": {"A": "shirt"}}
-    vargs = argparse.Namespace(diag_hi=False, camera_check=False, verify_url="http://verifier.invalid",
+    vargs = argparse.Namespace(diag_hi=False, camera_check=False, verify_url="http://verifier.invalid", verify_model="",
                                vlm_url="http://vlm.invalid", vlm_model="vlm-model", vlm_key_env="SDG_TEST_VLM_KEY")
     os.environ["SDG_TEST_VLM_KEY"] = "vlm-key-placeholder"
     run.verify(vdir, [vjob], {"0": {"degrade": {}}}, vargs, "verifier-key-placeholder", workers=1)
@@ -188,6 +188,37 @@ def main():
     check("verifier gets its key, the vlm only its own; a keyless verifier gets no header",
           keys == {"verify_pas": "Bearer verifier-key-placeholder", "chat/completions": "Bearer vlm-key-placeholder"}
           and keyless is None, json.dumps(keys))
+
+    # patch (d): a VLM that ignores logprobs answers with its reply's letter; a chat VLM as the verifier
+    run.post_json = lambda url, body, headers=None, timeout=600: {
+        "choices": [{"message": {"content": "B."}, "logprobs": None}]}
+    plain = run.mcq(("http://vlm.invalid", "vlm-model", None), "", "q", "AB")
+    run.post_json = lambda url, body, headers=None, timeout=600: {"choices": [{"message": {"content": "maybe"}}]}
+    other = run.mcq(("http://vlm.invalid", "vlm-model", None), "", "q", "AB")
+    check("a follow-up VLM without logprobs answers with its reply's letter", plain == ("B", None)
+          and other == (None, 0.0), json.dumps([plain, other]))
+    asked = []
+    reply = {"attributes": {"top outer type": "t-shirt", "bottom type": "jeans", "viewpoint": "front view"},
+             "accessories": ["black backpack", 3]}
+    run.post_json = lambda url, body, headers=None, timeout=600: (asked.append((url, body, headers)) or {
+        "choices": [{"message": {"content": "```json\n" + json.dumps(reply) + "\n```"}}]})
+    (vdir / "verify.json").unlink()
+    cargs = argparse.Namespace(**{**vars(vargs), "verify_model": "chat-vlm", "verify_url": "http://chat.invalid",
+                                  "vlm_key_env": ""})
+    vjob_plain = {**vjob, "requested": {"bottom type": "jeans"}}
+    res, _ = run.verify(vdir, [vjob_plain], {"0": {"degrade": {}}}, cargs, "verifier-key-placeholder", workers=1)
+    (url, body, headers), = asked
+    answer = res["0"]["cctv"]
+    labels, accs = run.labels_for(answer, {**vjob_plain, "slots": {"A": "t shirt"}})
+    prompt = body["messages"][0]["content"][1]["text"]
+    check("a chat VLM verifier is asked for every attribute from the vocabulary, with the verifier's key",
+          url == "http://chat.invalid/v1/chat/completions" and body["model"] == "chat-vlm"
+          and headers == {"Authorization": "Bearer verifier-key-placeholder"}
+          and all(f"- {attr}: " in prompt for attr in run.ATTRS) and "__missing__" not in prompt, prompt[:200])
+    check("its JSON reply reads as the verify_pas answer: every attribute (null when unsaid), accessory phrases only",
+          set(answer["attributes"]) == set(run.ATTRS) and answer["attributes"]["shoe type"] is None
+          and answer["accessories"] == ["black backpack"] and labels["bottom type"] == "jeans", json.dumps(answer))
+    run.post_json = real_post
     from sdg_v2.generators import make_generator  # noqa: E402
     gen = make_generator("images-api=http://a.invalid,http://b.invalid;concurrency=3;model=Tongyi-MAI/Z-Image-Turbo;"
                          "steps=9;guidance=0", "576x1024")

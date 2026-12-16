@@ -139,18 +139,52 @@ CAMERA_Q = ("Is a security camera device (for example a dome camera or a bullet 
 
 def mcq(vlm, img_b64, text, letters):
     """One letter-answer question to the follow-up VLM: vlm = (url, model, key or None). Skill pas-sdg: the key is
-    the VLM's own (--vlm-key-env), never the verifier's."""
+    the VLM's own (--vlm-key-env), never the verifier's. Patch (d): a VLM that returns no logprobs (a hosted model
+    that ignores them) answers with its reply's letter, its probability None."""
     url, model, key = vlm
     body = {"model": model, "temperature": 0, "max_tokens": 1, "logprobs": True, "top_logprobs": 10,
             "messages": [{"role": "user", "content": [
                 {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + img_b64}},
                 {"type": "text", "text": text}]}]}
     r = post_json(url + "/v1/chat/completions", body, {"Authorization": f"Bearer {key}"} if key else None)
-    for t in r["choices"][0]["logprobs"]["content"][0]["top_logprobs"]:
+    choice = r["choices"][0]
+    content = (choice.get("logprobs") or {}).get("content")
+    if not content:
+        tok = ((choice.get("message") or {}).get("content") or "").strip().rstrip(".")
+        return (tok, None) if tok in letters else (None, 0.0)
+    for t in content[0]["top_logprobs"]:
         tok = t["token"].strip().rstrip(".")
         if tok in letters:
             return tok, round(math.exp(t["logprob"]), 4)
     return None, 0.0
+
+
+# Patch (d), skill pas-sdg: a chat VLM as the verifier (--verify-model), asked for what /v1/verify_pas returns.
+VERIFY_PROMPT = (
+    "This is a CCTV crop of one pedestrian. Label the person for a person attribute search dataset.\n"
+    "For each attribute give exactly one value from its list, or null when you cannot tell:\n{attributes}\n"
+    "Also list every accessory the person carries or wears (such as a bag, backpack, hat, glasses, umbrella, phone "
+    "or suitcase), each as a short phrase '<color> <item>', for example 'black backpack', 'white bag', 'blue hat'; "
+    "an empty list when there is none.\n"
+    'Reply with JSON only: {{"attributes": {{"<attribute>": "<value or null>"}}, "accessories": ["<phrase>"]}}')
+
+
+def vlm_verify(verifier, img_b64):
+    """The verifier's answer from a chat VLM: verifier = (url, model, key or None), the key the verifier's own. The
+    shape /v1/verify_pas returns: {"attributes": {attr: value or None}, "accessories": [phrase]}; a value outside
+    the attribute's vocabulary is labelled missing (labels_for). Raises on a reply that holds no JSON object."""
+    url, model, key = verifier
+    lists = "\n".join(f"- {attr}: " + ", ".join(v for v in VOCAB.values[attr] if v != "__missing__")
+                      for attr in ATTRS)
+    body = {"model": model, "messages": [{"role": "user", "content": [
+        {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + img_b64}},
+        {"type": "text", "text": VERIFY_PROMPT.format(attributes=lists)}]}]}
+    r = post_json(url + "/v1/chat/completions", body, {"Authorization": f"Bearer {key}"} if key else None)
+    text = r["choices"][0]["message"]["content"] or ""
+    answer = json.loads(text[text.find("{"):text.rfind("}") + 1])
+    attributes = answer.get("attributes") or {}
+    return {"attributes": {attr: attributes.get(attr) for attr in ATTRS},
+            "accessories": [phrase for phrase in answer.get("accessories") or [] if isinstance(phrase, str)]}
 
 
 def verify(bdir, jobs, framing, args, key, workers=32):
@@ -165,8 +199,11 @@ def verify(bdir, jobs, framing, args, key, workers=32):
         c, st, j = t
         b64 = base64.b64encode((bdir / "crops" / f"{c}_{st}.jpg").read_bytes()).decode()
         try:
-            out = post_json(args.verify_url + "/v1/verify_pas", {"image": b64, "mode": "json"},
-                            {"Authorization": f"Bearer {key}"} if key else None)
+            if args.verify_model:  # patch (d): a chat VLM labels the crop
+                out = vlm_verify((args.verify_url, args.verify_model, key), b64)
+            else:
+                out = post_json(args.verify_url + "/v1/verify_pas", {"image": b64, "mode": "json"},
+                                {"Authorization": f"Bearer {key}"} if key else None)
             if j["requested"]["bottom type"] == "dress" or norm(out["attributes"]["bottom type"]) == "dress":
                 out["dress_mcq"] = mcq(vlm, b64, DRESS_Q, "ABCD")
                 out["outer_mcq"] = mcq(vlm, b64, OUTER_Q, "AB")
@@ -393,6 +430,8 @@ def main():
     ap.add_argument("--vlm-url", default="http://127.0.0.1:8093")
     # Patch (c), skill pas-sdg: every service gets only its own key; an empty env name = the service takes none.
     ap.add_argument("--verify-key-env", default="PAS_API_KEY", help="env var of the verifier's key ('' = none)")
+    # Patch (d), skill pas-sdg: '' = the verifier is a /v1/verify_pas service; a model = a chat VLM asked for it.
+    ap.add_argument("--verify-model", default="", help="the verifier's chat VLM model ('' = a /v1/verify_pas service)")
     ap.add_argument("--vlm-model", default="qwen3-vl-30b", help="the model the follow-up VLM is asked for")
     ap.add_argument("--vlm-key-env", default="", help="env var of the follow-up VLM's key ('' = none)")
     ap.add_argument("--det-gpu", default="1")
