@@ -4,7 +4,8 @@
   "description": "NVIDIA PAS person-attribute retrieval: synthetic pedestrians from elevated CCTV views, cropped and degraded to match the 6 real PAS benchmarks; labels come from the verifier, not the request.",
   "generator": {
     "method": "zimage_t2i_v2",
-    "spec": "images-api=https://ifpty3jw-pas-zimage-turbo-scaled.xenon.lepton.run;concurrency=16;steps=9;guidance=0",
+    "spec": "images-api=http://127.0.0.1:8091;concurrency=16;steps=9;guidance=0",
+    "_spec_note": "The URL is a placeholder for your own Z-Image-Turbo server, e.g. vllm serve Tongyi-MAI/Z-Image-Turbo --omni --port 8091. KHAI's generate op replaces it with each Job's /model sdg generator and keeps the options after it.",
     "token_env": null,
     "gen_size": "576x1024",
     "seed": 20261203
@@ -100,7 +101,8 @@
     ]
   },
   "verification_profile": {
-    "verify_url": "https://ifpty3jw-pas-pseudo-labeling.xenon.lepton.run",
+    "verify_url": "http://127.0.0.1:8092",
+    "_verify_url_note": "A placeholder for your own verifier: a /v1/verify_pas service, or a chat VLM named in verify_model. KHAI's generate op replaces it with each Job's /model sdg verifier.",
     "verify_route": "/v1/verify_pas",
     "verify_mode": "json",
     "verify_model": "",
