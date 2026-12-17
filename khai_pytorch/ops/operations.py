@@ -8,6 +8,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 import json
 from pathlib import Path
+import shutil
 from typing import Any
 
 from khai.op.documents import SCHEMA_VERSION
@@ -15,7 +16,9 @@ from khai.core.cv.config.tuning import as_config, check_overrides
 from khai.core.cv.schema.packs import OutputFile
 from khai.core.cv.vocab import ArtifactSchema, ComponentKind, Operation, Role
 from khai.op.components.data import read_jsonl
-from khai.op.datasets import Snapshot, dataset_rows, require_disjoint
+from khai.op.datasets import (
+    DatasetKind, Placement, Snapshot, dataset_rows, get_format, materialize_dataset, require_disjoint,
+)
 from khai.op.jobs.binding import NativeRun, OperationIO, PackBinding, ScoredData
 from khai.op.jobs.operations import Coverage, Invocation, ModelOperation
 from khai.op.loader import merge, pack_config
@@ -111,7 +114,8 @@ KEPT_FILES = ((OutputFile.TRAINING_LOG, ArtifactSchema.JSON), (OutputFile.TRAINI
 
 class TrainOp(ModelOperation):
     """Fine-tune a bound model on an exact, unchanged selection from the mining pool, or on a whole ``training``
-    snapshot (the ``train`` workflow).
+    snapshot (the ``train`` workflow); with either, also on the request's synthetic sets (``generated``: the plan's
+    generator results, rows that are never pool rows).
     """
 
     operation, kind = Operation.TRAIN, ComponentKind.TRAINER
@@ -131,23 +135,25 @@ class TrainOp(ModelOperation):
         pool = dataset_rows(artifacts, request["pool"], Role.MINING_POOL)
         validation_rows = dataset_rows(artifacts, request["validation"], Role.PROXY)  # train-time validation = proxy
         require_disjoint(pool, validation_rows)
-        selected = request["selection"]
-        if selected["pool"] != request["pool"] or selected["count"] < 1:
-            raise ValueError("Training requires a nonempty selection from the declared pool")
+        selected, sets = request["selection"], self._generated_sets(request)
+        if selected["pool"] != request["pool"] or (selected["count"] < 1 and not sets):
+            raise ValueError("Training requires a nonempty selection from the declared pool, or synthetic rows")
         training = artifacts.path(selected["training_manifest"])
         ids = selected["sample_ids"]
         if len(ids) != len(set(ids)) or len(ids) != selected["count"] or read_jsonl(training) != [pool[1].get(key) for key in ids]:
             raise ValueError("Training selection must contain exact unchanged pool annotations")
         mining = self._materialize(call, "pool", Role.MINING_POOL)
         validation = self._materialize(call, "validation", Role.PROXY)
+        training, synthetic = self._with_generated(call, sets, (pool, validation_rows), mining, training)
         epochs = self._requested_epochs(request)
         candidate = self._train(call, binding, OperationIO(call.workspace, call.output, call.checkpoint, mining=mining,
                                                          validation=validation, training=training, epochs=epochs))
         provenance = {**self.provenance(call, Coverage(request["pool"], Role.MINING_POOL, len(ids))),
                       "validation": request["validation"], "training_manifest": selected["training_manifest"],
+                      **self._generated_provenance(sets),
                       **({"epochs": epochs} if epochs is not None else {}),
                       **self._tuning(request)}
-        return self._result(call, Trained(candidate, ids, provenance))
+        return self._result(call, Trained(candidate, [*ids, *synthetic], provenance))
 
     def _train_on_snapshot(self, call: Invocation, binding: PackBinding) -> dict[str, Any]:
         """The ``train`` workflow: fine-tune on a whole ``training`` snapshot; the proxy set validates."""
@@ -158,14 +164,70 @@ class TrainOp(ModelOperation):
         training = self._materialize(call, "training", Role.TRAINING)
         validation = self._materialize(call, "validation", Role.PROXY)
         epochs = self._requested_epochs(request)
-        manifest = training / binding.spec.data_format.manifest
+        sets = self._generated_sets(request)
+        manifest, synthetic = self._with_generated(call, sets, (training_rows, validation_rows), training,
+                                                   training / binding.spec.data_format.manifest)
         candidate = self._train(call, binding, OperationIO(call.workspace, call.output, call.checkpoint, mining=training,
                                                          validation=validation, training=manifest, epochs=epochs))
         ids = sorted(training_rows[1])
         provenance = {**self.provenance(call, Coverage(request["training"], Role.TRAINING, len(ids))),
-                      "validation": request["validation"], **({"epochs": epochs} if epochs is not None else {}),
+                      "validation": request["validation"], **self._generated_provenance(sets),
+                      **({"epochs": epochs} if epochs is not None else {}),
                       **self._tuning(request)}
-        return self._result(call, Trained(candidate, ids, provenance))
+        return self._result(call, Trained(candidate, [*ids, *synthetic], provenance))
+
+    @staticmethod
+    def _generated_sets(request: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+        """The request's synthetic sets that made rows (a round that mined returns an empty one)."""
+        return [result for result in request.get("generated") or () if result.get("count")]
+
+    @staticmethod
+    def _generated_provenance(sets: list[Mapping[str, Any]]) -> dict[str, Any]:
+        """The provenance entry of the synthetic sets trained on (empty without any)."""
+        if not sets:
+            return {}
+        return {"generated": [{"dataset": result["dataset"], "count": result["count"]} for result in sets]}
+
+    def _with_generated(self, call: Invocation, sets: list[Mapping[str, Any]], held: tuple[Snapshot, Snapshot],
+                        root: Path, manifest: Path) -> tuple[Path, list[str]]:
+        """The training manifest with the synthetic ``sets`` added, and their sample ids: each set written into the
+        workspace (``generated-<n>``), its files moved beside the training data's (``root``, whose images the native
+        training reads: files, as the training data's are, since training refuses an image that resolves outside
+        that folder) and its rows appended after ``manifest``'s in a new manifest. A file several rows of one set
+        share (pas-sdg's three captioned rows of an image) is moved once. ``manifest`` itself and no ids without
+        any set. Raises ValueError when a synthetic set shares a sample or an image with the training data or the
+        validation set (``held``), or with another set, or would replace a file of ``root``.
+        """
+        if not sets:
+            return manifest, []
+        layout = get_format(self.binding.format)
+        rows, synthetic, moved = read_jsonl(manifest), [], {}
+        seen = {key for snapshot in held for key in snapshot[1]}
+        for number, result in enumerate(sets):
+            snapshot = dataset_rows(call.artifacts, result["dataset"], Role.TRAINING)
+            for other in held:
+                require_disjoint(snapshot, other)
+            repeated = seen & set(snapshot[1])
+            if repeated:
+                raise ValueError(f"Synthetic samples repeat training or validation samples: {sorted(repeated)[:5]}")
+            seen |= set(snapshot[1])
+            folder = materialize_dataset(call.artifacts, result["dataset"], Placement(
+                call.workspace / f"generated-{number}", DatasetKind(Role.TRAINING, self.binding.format)))
+            for row in read_jsonl(folder / layout.manifest):
+                for name in layout.assets(row):
+                    if moved.get(name) == folder:
+                        continue
+                    target = root / name
+                    if target.exists() or target.is_symlink():
+                        raise ValueError(f"A synthetic file would replace the training data's {name}")
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(folder / name, target)
+                    moved[name] = folder
+                rows.append(row)
+                synthetic.append(layout.identity(row)[0])
+        combined = call.workspace / "training-with-generated.jsonl"
+        combined.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        return combined, synthetic
 
     def _tuned(self, request: Mapping[str, Any]) -> PackBinding:
         """The binding a trial's ``hyperparameters`` derive: ``self.binding`` with the flat dot-path values

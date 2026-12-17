@@ -1,0 +1,155 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "pas-sdg/run_report.schema.json",
+ "title": "pas-sdg run report",
+ "type": "object",
+ "required": [
+  "schema_version",
+  "out_dir",
+  "manifest_path",
+  "unique_accepted_images",
+  "total_attempts",
+  "overall_pass_rate",
+  "per_target",
+  "drop_reasons"
+ ],
+ "properties": {
+  "schema_version": {
+   "const": "1.0"
+  },
+  "out_dir": {
+   "type": "string"
+  },
+  "manifest_path": {
+   "type": "string"
+  },
+  "provenance_path": {
+   "type": "string"
+  },
+  "manifest_rows": {
+   "type": "integer",
+   "minimum": 0
+  },
+  "batches_done": {
+   "type": "integer",
+   "minimum": 0
+  },
+  "batches_unfinished": {
+   "type": "array",
+   "items": {
+    "type": "string"
+   }
+  },
+  "unique_accepted_images": {
+   "type": "integer",
+   "minimum": 0
+  },
+  "total_attempts": {
+   "type": "integer",
+   "minimum": 0,
+   "description": "Planned candidates in finished batches."
+  },
+  "overall_pass_rate": {
+   "type": [
+    "number",
+    "null"
+   ],
+   "minimum": 0,
+   "maximum": 1
+  },
+  "stage_counts": {
+   "type": "object",
+   "additionalProperties": {
+    "type": "integer"
+   },
+   "description": "not_generated, framing_drop, verify_error, verified, accepted"
+  },
+  "drop_reasons": {
+   "type": "object",
+   "additionalProperties": {
+    "type": "integer"
+   }
+  },
+  "per_target": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "required": [
+     "weak_attribute",
+     "attribute",
+     "value",
+     "slot",
+     "target",
+     "attempts",
+     "accepted",
+     "pass_rate",
+     "main_drop_reason"
+    ],
+    "properties": {
+     "weak_attribute": {
+      "type": "string",
+      "description": "'<attr>: <value>', e.g. 'top outer type: cropped jacket'"
+     },
+     "attribute": {
+      "type": "string"
+     },
+     "value": {
+      "type": "string"
+     },
+     "slot": {
+      "type": "string"
+     },
+     "target": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "minimum": 0,
+      "description": "Planned quota count from the run's quota plan; null if the target is not in it."
+     },
+     "attempts": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "framing_drops": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "verify_errors": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "target_check_fail": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "accepted": {
+      "type": "integer",
+      "minimum": 0
+     },
+     "pass_rate": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "main_drop_reason": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    }
+   }
+  },
+  "guardrail": {
+   "type": "object"
+  },
+  "quota_plan_path": {
+   "type": [
+    "string",
+    "null"
+   ]
+  }
+ }
+}

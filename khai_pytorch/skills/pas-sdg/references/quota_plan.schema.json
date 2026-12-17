@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "pas-sdg/quota_plan.schema.json",
+  "title": "pas-sdg quota plan",
+  "type": "object",
+  "required": ["schema_version", "milestone", "targets"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "name": {"type": "string"},
+    "description": {"type": "string"},
+    "milestone": {"type": "integer", "minimum": 1, "description": "Accepted images to reach (full mode). Smoke mode ignores it and stops after --pilot candidates."},
+    "targets": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["weak_attribute", "target", "slot", "count"],
+        "additionalProperties": false,
+        "properties": {
+          "weak_attribute": {"enum": ["top outer type", "top outer color", "bottom type", "bottom color", "shoe color", "shoe type", "accessory"]},
+          "target": {"type": "string", "description": "Vocabulary value, e.g. 'cropped jacket', 'beige', 'sandals', 'black backpack', 'dress'."},
+          "slot": {"enum": ["A", "A+", "B", "C", "D"]},
+          "count": {"type": "integer", "minimum": 0},
+          "label": {"type": "string", "description": "Human name shown in the report (e.g. 'beige pants')."},
+          "note": {"type": "string"}
+        }
+      }
+    },
+    "fillers": {
+      "type": "object",
+      "description": "Non-target fill per slot. A slot left empty by targets+fillers gets its filler = milestone.",
+      "additionalProperties": false,
+      "properties": {
+        "A": {"type": "object", "properties": {"natural_top": {"type": "integer", "minimum": 0}}, "additionalProperties": false},
+        "B": {"type": "object", "properties": {"natural_bottom": {"type": "integer", "minimum": 0}}, "additionalProperties": false},
+        "C": {"type": "object", "properties": {"natural_shoe": {"type": "integer", "minimum": 0}}, "additionalProperties": false},
+        "D": {"type": "object", "properties": {"none": {"type": "integer", "minimum": 0}}, "additionalProperties": false}
+      }
+    }
+  }
+}
