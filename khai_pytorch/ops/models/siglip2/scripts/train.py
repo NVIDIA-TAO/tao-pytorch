@@ -128,18 +128,25 @@ class SigLIP2Trainer(Trainer):
         return torch.optim.AdamW(groups, betas=tuple(options["betas"]), eps=options["eps"])
 
     def build_scheduler(self, optimizer: Any, total_steps: int) -> Any:
-        """Linear warmup followed by cosine, linear or constant learning rate."""
+        """Linear warmup followed by cosine, linear or constant learning rate; the optional pulse multiplies it on
+        its steps, warmup steps included."""
         options = self.config["train"]["optim"]
         warmup = options["warmup_steps"]
 
+        pulse = options.get("lr_pulse")
+
         def multiplier(step: int) -> float:
             """Compute a bounded multiplier for one optimizer update."""
-            if step < warmup:
-                return (step + 1) / warmup
             fraction = min(1, (step - warmup) / max(1, total_steps - warmup))
-            if options["scheduler"] == "cosine":
-                return (1 + math.cos(math.pi * fraction)) / 2
-            return 1 - fraction if options["scheduler"] == "linear" else 1
+            if step < warmup:
+                base = (step + 1) / warmup
+            elif options["scheduler"] == "cosine":
+                base = (1 + math.cos(math.pi * fraction)) / 2
+            else:
+                base = 1 - fraction if options["scheduler"] == "linear" else 1
+            if pulse and pulse["start_step"] <= step < pulse["start_step"] + pulse["steps"]:
+                base *= pulse["factor"]
+            return base
 
         return torch.optim.lr_scheduler.LambdaLR(optimizer, multiplier)
 

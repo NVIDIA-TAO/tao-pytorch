@@ -159,8 +159,13 @@ class SigLIP2DataModule(DataModule):
         metadata = _metadata(row, kind)
         options = self.config["dataset"]["augmentation"]
         jitter = options["color_jitter"]
+        steps = []
+        if options.get("crop", True):
+            steps.append(transforms.RandomResizedCrop(self.config["model"]["image_size"], scale=tuple(options["scale"])))
+        if options.get("horizontal_flip", 0.0) > 0:
+            steps.append(transforms.RandomHorizontalFlip(p=options["horizontal_flip"]))
         augment = transforms.Compose([
-            transforms.RandomResizedCrop(self.config["model"]["image_size"], scale=tuple(options["scale"])),
+            *steps,
             transforms.RandomApply([transforms.ColorJitter(*jitter[1:])], p=jitter[0]),
             transforms.RandomGrayscale(p=options["grayscale"]),
         ]) if options.get("enabled", True) else (lambda image: image)  # off: the processor's resize only, as TAO

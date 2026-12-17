@@ -1,0 +1,41 @@
+{
+  "schema_version": "1.0",
+  "name": "smoke_native4",
+  "description": "Tiny smoke plan on native sdg_v2 slots: 10 candidates, 2-3 targets each (shirt or sweater top + beige bottom color, sandals on 4). No follow-up MCQ targets, so no vlm_url is needed. Every target is credited by credit_keys().",
+  "milestone": 10,
+  "targets": [
+    {
+      "weak_attribute": "top outer type",
+      "target": "shirt",
+      "slot": "A",
+      "count": 5
+    },
+    {
+      "weak_attribute": "top outer type",
+      "target": "sweater",
+      "slot": "A",
+      "count": 5
+    },
+    {
+      "weak_attribute": "bottom color",
+      "target": "beige",
+      "slot": "B",
+      "count": 10,
+      "note": "Slot B enforces bottom COLOR only; bottom type comes from natural_dist (pants ~84% of beige bottoms)."
+    },
+    {
+      "weak_attribute": "shoe type",
+      "target": "sandals",
+      "slot": "C",
+      "count": 4
+    }
+  ],
+  "fillers": {
+    "C": {
+      "natural_shoe": 6
+    },
+    "D": {
+      "none": 10
+    }
+  }
+}

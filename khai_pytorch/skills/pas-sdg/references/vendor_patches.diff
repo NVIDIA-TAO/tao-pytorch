@@ -1,0 +1,239 @@
+--- orig/sdg_v2/common.py
++++ skill/sdg_v2/common.py
+@@ -7,7 +7,11 @@
+ 
+ ROOT = pathlib.Path(__file__).resolve().parent.parent          # /root/pas-pseudo-labeling/sdg30k_v2
+ META = pathlib.Path(os.environ.get("SDG_META_DIR", "/root/data_pas/meta"))  # attribute/accessory_vocab.json
+-CONFIG = ROOT / "config"
++# Patch (a), skill pas-sdg: SDG_CONFIG_DIR = one per-run folder holding quotas.json, natural_dist.json and calib/.
++# Unset -> the original layout ROOT/config/*.json and ROOT/calib/ (backward compatible).
++_CONFIG_DIR = os.environ.get("SDG_CONFIG_DIR")
++CONFIG = pathlib.Path(_CONFIG_DIR) if _CONFIG_DIR else ROOT / "config"
++CALIB = pathlib.Path(_CONFIG_DIR) / "calib" if _CONFIG_DIR else ROOT / "calib"
+ ATTRS = ["top outer color", "top outer type", "bottom color", "bottom type", "shoe color", "shoe type", "viewpoint"]
+ MISSING, WILDCARD = 0, -1
+ 
+--- orig/sdg_v2/degrade.py
++++ skill/sdg_v2/degrade.py
+@@ -17,9 +17,9 @@
+ import numpy as np
+ from PIL import Image, ImageFilter
+ 
+-from .common import ROOT
++from .common import CALIB
+ 
+-REAL = json.load(open(ROOT / "calib" / "real_samples.json"))
++REAL = json.load(open(CALIB / "real_samples.json"))
+ BY_DS = {}
+ for r in REAL:
+     BY_DS.setdefault(r["dataset"], []).append(r)
+--- orig/sdg_v2/report.py
++++ skill/sdg_v2/report.py
+@@ -11,7 +11,7 @@
+ import numpy as np
+ 
+ from . import run
+-from .common import ATTRS, ROOT, norm
++from .common import ATTRS, CALIB, ROOT, norm
+ 
+ 
+ def pct(a, b):
+@@ -75,7 +75,8 @@
+     for d in dec.values():
+         if not d["accept"]:
+             for r in d["reasons"]:
+-                rc[r.split("(")[0].split(":")[0] if not r.startswith("only_") else "fewer than 2 targets passed"] += 1
++                # patch (e): an image with one target needs only that one, so not "fewer than 2"
++                rc[r.split("(")[0].split(":")[0] if not r.startswith("only_") else "too few targets passed"] += 1
+     L += ["", "## Reject reasons (an image can have several)", "", "| Reason | Images |", "|---|---|"]
+     L += [f"| {k} | {v} |" for k, v in rc.most_common()]
+     stray = collections.Counter(x for d in dec.values() for r in d["reasons"] if r.startswith("stray")
+@@ -140,7 +141,7 @@
+           f"- exported (canonical vocab phrases): {dict(canon.most_common(15))}"]
+ 
+     # degradation vs real
+-    real = json.load(open(ROOT / "calib" / "real_stats.json"))["ALL (equal per benchmark)"]
++    real = json.load(open(CALIB / "real_stats.json"))["ALL (equal per benchmark)"]
+     deg = [f["degrade"] for f in fr.values() if "degrade" in f]
+ 
+     def q(xs, p):
+--- orig/sdg_v2/run.py
++++ skill/sdg_v2/run.py
+@@ -85,7 +85,9 @@
+         subprocess.run(["docker", "rm", "-f", self.name], capture_output=True)
+ 
+ 
+-def crop_and_degrade(bdir, jobs, seed):
++def crop_and_degrade(bdir, jobs, seed, other_person=0.5):
++    # Patch (f), skill pas-sdg: other_person = the confidence a second box needs for the other_person gate (0.5 as
++    # before; PeopleNet scores a partly hidden bystander lower than Faster R-CNN, so its domain config sets 0.3).
+     dets = json.loads((bdir / "dets.json").read_text())
+     framing_path = bdir / "framing.json"
+     framing = json.loads(framing_path.read_text()) if framing_path.exists() else {}
+@@ -106,7 +108,7 @@
+         for o in d["persons"][1:]:
+             ox1, oy1, ox2, oy2 = o["xyxy"]
+             inter = max(0, min(ox2, cx2) - max(ox1, cx1)) * max(0, min(oy2, cy2) - max(oy1, cy1))
+-            if o["conf"] >= 0.5 and inter >= 0.25 * (ox2 - ox1) * (oy2 - oy1):
++            if o["conf"] >= other_person and inter >= 0.25 * (ox2 - ox1) * (oy2 - oy1):
+                 flags.append("other_person")
+                 break
+         hi = Image.open(bdir / "raw" / f"{c}.png").convert("RGB").crop(tuple(round(v) for v in (cx1, cy1, cx2, cy2)))
+@@ -137,20 +139,59 @@
+             "image? Answer with the letter only.\nA. yes\nB. no\nAnswer:")
+ 
+ 
+-def mcq(vlm_url, img_b64, text, letters):
+-    body = {"model": "qwen3-vl-30b", "temperature": 0, "max_tokens": 1, "logprobs": True, "top_logprobs": 10,
++def mcq(vlm, img_b64, text, letters):
++    """One letter-answer question to the follow-up VLM: vlm = (url, model, key or None). Skill pas-sdg: the key is
++    the VLM's own (--vlm-key-env), never the verifier's. Patch (d): a VLM that returns no logprobs (a hosted model
++    that ignores them) answers with its reply's letter, its probability None."""
++    url, model, key = vlm
++    body = {"model": model, "temperature": 0, "max_tokens": 1, "logprobs": True, "top_logprobs": 10,
+             "messages": [{"role": "user", "content": [
+                 {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + img_b64}},
+                 {"type": "text", "text": text}]}]}
+-    r = post_json(vlm_url + "/v1/chat/completions", body)
+-    for t in r["choices"][0]["logprobs"]["content"][0]["top_logprobs"]:
++    r = post_json(url + "/v1/chat/completions", body, {"Authorization": f"Bearer {key}"} if key else None)
++    choice = r["choices"][0]
++    content = (choice.get("logprobs") or {}).get("content")
++    if not content:
++        tok = ((choice.get("message") or {}).get("content") or "").strip().rstrip(".")
++        return (tok, None) if tok in letters else (None, 0.0)
++    for t in content[0]["top_logprobs"]:
+         tok = t["token"].strip().rstrip(".")
+         if tok in letters:
+             return tok, round(math.exp(t["logprob"]), 4)
+     return None, 0.0
+ 
+ 
++# Patch (d), skill pas-sdg: a chat VLM as the verifier (--verify-model), asked for what /v1/verify_pas returns.
++VERIFY_PROMPT = (
++    "This is a CCTV crop of one pedestrian. Label the person for a person attribute search dataset.\n"
++    "For each attribute give exactly one value from its list, or null when you cannot tell:\n{attributes}\n"
++    "Also list every accessory the person carries or wears (such as a bag, backpack, hat, glasses, umbrella, phone "
++    "or suitcase), each as a short phrase '<color> <item>', for example 'black backpack', 'white bag', 'blue hat'; "
++    "an empty list when there is none.\n"
++    'Reply with JSON only: {{"attributes": {{"<attribute>": "<value or null>"}}, "accessories": ["<phrase>"]}}')
++
++
++def vlm_verify(verifier, img_b64):
++    """The verifier's answer from a chat VLM: verifier = (url, model, key or None), the key the verifier's own. The
++    shape /v1/verify_pas returns: {"attributes": {attr: value or None}, "accessories": [phrase]}; a value outside
++    the attribute's vocabulary is labelled missing (labels_for). Raises on a reply that holds no JSON object."""
++    url, model, key = verifier
++    lists = "\n".join(f"- {attr}: " + ", ".join(v for v in VOCAB.values[attr] if v != "__missing__")
++                      for attr in ATTRS)
++    body = {"model": model, "messages": [{"role": "user", "content": [
++        {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + img_b64}},
++        {"type": "text", "text": VERIFY_PROMPT.format(attributes=lists)}]}]}
++    r = post_json(url + "/v1/chat/completions", body, {"Authorization": f"Bearer {key}"} if key else None)
++    text = r["choices"][0]["message"]["content"] or ""
++    answer = json.loads(text[text.find("{"):text.rfind("}") + 1])
++    attributes = answer.get("attributes") or {}
++    return {"attributes": {attr: attributes.get(attr) for attr in ATTRS},
++            "accessories": [phrase for phrase in answer.get("accessories") or [] if isinstance(phrase, str)]}
++
++
+ def verify(bdir, jobs, framing, args, key, workers=32):
++    """Skill pas-sdg: ``key`` is the verifier's (None: it takes none); the VLM gets its own (--vlm-key-env)."""
++    vlm = (args.vlm_url, args.vlm_model, os.environ[args.vlm_key_env] if args.vlm_key_env else None)
+     vpath = bdir / "verify.json"
+     res = json.loads(vpath.read_text()) if vpath.exists() else {}
+     tasks = [(str(j["cand"]), st, j) for j in jobs if "degrade" in framing.get(str(j["cand"]), {})
+@@ -160,15 +201,18 @@
+         c, st, j = t
+         b64 = base64.b64encode((bdir / "crops" / f"{c}_{st}.jpg").read_bytes()).decode()
+         try:
+-            out = post_json(args.verify_url + "/v1/verify_pas", {"image": b64, "mode": "json"},
+-                            {"Authorization": f"Bearer {key}"})
++            if args.verify_model:  # patch (d): a chat VLM labels the crop
++                out = vlm_verify((args.verify_url, args.verify_model, key), b64)
++            else:
++                out = post_json(args.verify_url + "/v1/verify_pas", {"image": b64, "mode": "json"},
++                                {"Authorization": f"Bearer {key}"} if key else None)
+             if j["requested"]["bottom type"] == "dress" or norm(out["attributes"]["bottom type"]) == "dress":
+-                out["dress_mcq"] = mcq(args.vlm_url, b64, DRESS_Q, "ABCD")
+-                out["outer_mcq"] = mcq(args.vlm_url, b64, OUTER_Q, "AB")
++                out["dress_mcq"] = mcq(vlm, b64, DRESS_Q, "ABCD")
++                out["outer_mcq"] = mcq(vlm, b64, OUTER_Q, "AB")
+             if j["slots"]["A"] == "cropped jacket":
+-                out["jacket_mcq"] = mcq(args.vlm_url, b64, JACKET_Q, "ABCDE")
++                out["jacket_mcq"] = mcq(vlm, b64, JACKET_Q, "ABCDE")
+             if args.camera_check:
+-                out["camera_mcq"] = mcq(args.vlm_url, b64, CAMERA_Q, "AB")
++                out["camera_mcq"] = mcq(vlm, b64, CAMERA_Q, "AB")
+             return c, st, out
+         except Exception as e:  # noqa: BLE001
+             return c, st, {"error": repr(e)[:300]}
+@@ -259,7 +303,9 @@
+     res, contra = check(j, v)
+     n_pass = sum(r["pass"] for r in res)
+     reasons = list(contra)
+-    if n_pass < Q["acceptance"]["min_targets_pass"]:
++    # Patch (e), skill pas-sdg: an image passes min_targets_pass of its targets, or all of them when it has fewer (a
++    # quota plan with one slot gives every image one target); an image without a target still fails.
++    if n_pass < min(Q["acceptance"]["min_targets_pass"], max(len(res), 1)):
+         reasons.append(f"only_{n_pass}_of_{len(res)}_targets")
+     if Q["acceptance"]["require_slot_A_or_C_pass"] and not any(r["pass"] for r in res if r["slot"] in ("A", "C")):
+         reasons.append("no_slot_A_or_C_pass")
+@@ -386,13 +432,30 @@
+     ap.add_argument("--gen-size", default="576x1024")
+     ap.add_argument("--verify-url", default="http://127.0.0.1:8091")
+     ap.add_argument("--vlm-url", default="http://127.0.0.1:8093")
++    # Patch (c), skill pas-sdg: every service gets only its own key; an empty env name = the service takes none.
++    ap.add_argument("--verify-key-env", default="PAS_API_KEY", help="env var of the verifier's key ('' = none)")
++    # Patch (d), skill pas-sdg: '' = the verifier is a /v1/verify_pas service; a model = a chat VLM asked for it.
++    ap.add_argument("--verify-model", default="", help="the verifier's chat VLM model ('' = a /v1/verify_pas service)")
++    ap.add_argument("--vlm-model", default="qwen3-vl-30b", help="the model the follow-up VLM is asked for")
++    ap.add_argument("--vlm-key-env", default="", help="env var of the follow-up VLM's key ('' = none)")
+     ap.add_argument("--det-gpu", default="1")
++    # Patch (b), skill pas-sdg: rfdetr = original warm cdf-pas-detector:0.1.0 container (threshold 0.3, fixed in
++    # detect_rfdetr.py); fasterrcnn = in-process torchvision Faster R-CNN v2 COCO (detect_fasterrcnn.py).
++    # Patch (f): peoplenet = in-process NVIDIA TAO PeopleNet ONNX on onnxruntime's CPU (detect_peoplenet.py).
++    ap.add_argument("--detector-backend", choices=["rfdetr", "fasterrcnn", "peoplenet"], default="rfdetr")
++    ap.add_argument("--det-score", type=float, default=0.7, help="fasterrcnn/peoplenet primary-subject score threshold")
++    ap.add_argument("--det-bystander-score", type=float, default=0.45,
++                    help="fasterrcnn/peoplenet: also keep person boxes >= this for the other_person gate")
++    ap.add_argument("--det-weights", default=None, help="fasterrcnn checkpoint (default: SDG_FRCNN_WEIGHTS or the local COCO checkpoint)")
++    ap.add_argument("--det-model", default=None, help="peoplenet ONNX file (default: SDG_PEOPLENET_MODEL)")
++    ap.add_argument("--det-other-person", type=float, default=0.5,
++                    help="the confidence a second person box needs to flag other_person")
+     ap.add_argument("--diag-hi", action="store_true", help="also verify crop_hi (diagnostics only)")
+     ap.add_argument("--camera-check", action="store_true", help="ask the VLM whether a camera device is visible")
+     ap.add_argument("--weights-json", help="fixed slot weights for every batch (targeted checks), overrides quotas")
+     ap.add_argument("--seed", type=int, default=20261203)
+     args = ap.parse_args()
+-    key = os.environ["PAS_API_KEY"]
++    key = os.environ[args.verify_key_env] if args.verify_key_env else None
+     out = ROOT / args.out
+     (out / "batches").mkdir(parents=True, exist_ok=True)
+     sp = out / "state.json"
+@@ -448,7 +511,15 @@
+ 
+     @guard
+     def stage_prepare():
+-        det = Detector(out, args.det_gpu)
++        if args.detector_backend == "fasterrcnn":  # patch (b)
++            from .detect_fasterrcnn import DEFAULT_WEIGHTS, FasterRCNNDetector
++            det = FasterRCNNDetector(args.det_gpu, args.det_weights or DEFAULT_WEIGHTS, args.det_score,
++                                     args.det_bystander_score)
++        elif args.detector_backend == "peoplenet":  # patch (f)
++            from .detect_peoplenet import DEFAULT_MODEL, PeopleNetDetector
++            det = PeopleNetDetector(args.det_model or DEFAULT_MODEL, args.det_score, args.det_bystander_score)
++        else:
++            det = Detector(out, args.det_gpu)
+         try:
+             while not stop.is_set():
+                 item = q_prep.get()
+@@ -459,7 +530,7 @@
+                 det.run(bdir)
+                 T["detect_s"] = round(time.time() - t, 1)
+                 t2 = time.time()
+-                framing = crop_and_degrade(bdir, jobs, args.seed + b)
++                framing = crop_and_degrade(bdir, jobs, args.seed + b, args.det_other_person)
+                 T["crop_degrade_s"] = round(time.time() - t2, 1)
+                 busy["prepare"] += time.time() - t
+                 q_ver.put((b, bdir, jobs, framing, T))

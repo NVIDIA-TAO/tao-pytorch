@@ -308,3 +308,23 @@ assert load_model('siglip2-pas')['model']['text_max_length'] == 64
 assert predefined_workflows()
 """
     subprocess.run([sys.executable, "-c", script], check=True)
+
+
+def test_recipe_augmentation_and_lr_pulse_options():
+    """The crop switch, horizontal flip and learning-rate pulse default to the previous behaviour and are validated."""
+    defaults = ExperimentConfig().model_dump(mode="json")
+    assert defaults["dataset"]["augmentation"]["crop"] is True
+    assert defaults["dataset"]["augmentation"]["horizontal_flip"] == 0.0
+    assert defaults["train"]["optim"]["lr_pulse"] is None
+    recipe = ExperimentConfig.model_validate({
+        "dataset": {"augmentation": {"crop": False, "horizontal_flip": 0.5, "grayscale": 0.1}},
+        "train": {"optim": {"lr_pulse": {"start_step": 1464, "steps": 244, "factor": 20.0}}},
+    }).model_dump(mode="json")
+    assert recipe["dataset"]["augmentation"]["crop"] is False
+    assert recipe["dataset"]["augmentation"]["horizontal_flip"] == 0.5
+    assert recipe["train"]["optim"]["lr_pulse"] == {"start_step": 1464, "steps": 244, "factor": 20.0}
+    for bad in ({"dataset": {"augmentation": {"horizontal_flip": 1.5}}},
+                {"train": {"optim": {"lr_pulse": {"start_step": 1, "steps": 0, "factor": 2.0}}}},
+                {"train": {"optim": {"lr_pulse": {"start_step": 1, "steps": 5, "factor": 0.0}}}}):
+        with pytest.raises(ValueError):
+            ExperimentConfig.model_validate(bad)

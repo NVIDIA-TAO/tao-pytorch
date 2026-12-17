@@ -69,6 +69,14 @@ class SigLIP2Precision(Name):
     BF16 = "bf16"
 
 
+class SigLIP2LRPulseConfig(Document):
+    """A temporary learning-rate multiplier on top of the schedule (both towers and the logit parameters)."""
+
+    start_step: Count = Field(description="First optimizer step at which the multiplier applies.")
+    steps: Positive = Field(description="Number of consecutive optimizer steps the multiplier applies for.")
+    factor: PositiveFloat = Field(description="Multiplier applied to every parameter group's scheduled learning rate.")
+
+
 class SigLIP2OptimConfig(Document):
     """AdamW tower learning rates and step-based scheduling."""
 
@@ -103,6 +111,10 @@ class SigLIP2OptimConfig(Document):
     scheduler: Annotated[SigLIP2LRScheduler, Tunable()] = Field(
         default=SigLIP2LRScheduler.COSINE,
         description="Learning-rate schedule applied after warmup.",
+    )
+    lr_pulse: SigLIP2LRPulseConfig | None = Field(
+        default=None,
+        description="Optional temporary learning-rate multiplier from start_step for steps optimizer steps; null disables it.",
     )
 
 
