@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from support import mgd_fixture_pack
 
-from khai.op.jobs import bind
+from khai_pytorch.ops.runtime import bind
 from khai_pytorch.ops.operations import TrainOp
 
 

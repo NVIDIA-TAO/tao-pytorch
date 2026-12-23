@@ -6,18 +6,19 @@ The bound pack (the request's ``model``, ``pack`` and ``config``) loads the requ
 samples of its ``dataset``: ``warmup_runs`` untimed predictions, then ``timed_runs`` timed ones (wall clock around
 each; CUDA work is synchronised before each reading). It reports ``latency_ms`` (the mean per prediction) and, on CUDA,
 ``peak_memory_mb``. The deployment target's latency is estimated from this device (``target.estimated``) unless the
-target is this device. ``holds``: every ``system`` guard of the KPI holds on the measurements.
+target names this device and requires no explicit engine precision. Only observed measurements may satisfy guards.
 """
-from collections.abc import Mapping
 import sys
 import time
-from typing import Any
+from collections.abc import Mapping
+from typing import Any, ClassVar
 
-from khai.core.cv import kpi as M
-from khai.core.cv.kpi import SYSTEM_TASK
-from khai.core.cv.vocab import Method
-from khai.op.registry import register
-from khai.op.methods.measure import MeasureMethod
+from khai.core.cv.api import kpi as M
+from khai.core.cv.api import SYSTEM_TASK
+from khai.op.api import MeasureMethod
+from khai.op.api import register
+
+from khai_pytorch.ops.methods.measure import params
 from khai_pytorch.ops.methods.packs import DatasetRequest, Samples, open_pack, samples
 
 MS_PER_S = 1000
@@ -46,9 +47,12 @@ def _timed(pack: Any, samples: Samples, params: Mapping[str, Any]) -> list[float
     return seconds
 
 
-@register(Method.LOCAL_GPU)
+@register("local_gpu")
 class LocalGpu(MeasureMethod):
     """Time the model on the container GPU (edge latency marked estimated)."""
+
+    params_model = params.LocalGpu
+    defaults: ClassVar[dict] = {"warmup_runs": 10, "timed_runs": 100}
 
     def run(self, request: Mapping[str, Any], context: Any) -> dict[str, Any]:
         """Time the request's checkpoint on this device: ``latency_ms`` (and ``peak_memory_mb`` on CUDA), the target and
@@ -69,7 +73,10 @@ class LocalGpu(MeasureMethod):
             measured["peak_memory_mb"] = cuda.max_memory_allocated() / BYTES_PER_MB
         device = str(pack.config.get(DEVICE_OPTION, ""))
         guards = [guard for guard in request.get("guards", ()) if guard.get("task") == SYSTEM_TASK]
-        return {"schema_version": 1, "holds": M.guards_hold({SYSTEM_TASK: measured}, guards), "measured": measured,
+        deployment = request["deployment"]
+        estimated = deployment["device"] != device or deployment.get("precision") is not None
+        return {"schema_version": 1, "holds": not estimated and M.guards_hold({SYSTEM_TASK: measured}, guards),
+                "measured": measured,
                 "checkpoint": request["checkpoint"], "method": self.name,
                 "target": {"device": request["deployment"]["device"], "measured_on": device,
-                           "estimated": request["deployment"]["device"] != device, "runs": len(seconds)}}
+                           "estimated": estimated, "runs": len(seconds)}}

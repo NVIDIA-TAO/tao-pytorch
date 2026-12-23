@@ -1,0 +1,49 @@
+# The preset a plan uses when its request names none (model.preset: lora). Every siglip2-pas preset sets these same
+# settings. AS's recipe (TAO's PAS LoRA spec): 64 x 8 accumulation steps keep TAO's 512 samples per optimizer step
+# (8 GPUs x 64) on one GPU, and no image augmentation, as TAO's SigLIP2 training applies none. On the 350k
+# round-1 mined PAS rows (pas-v3.1) it reached 0.803 benchmark mAP (scalar_plus_accessories; TAO's paired_caption
+# medium: 0.770) after 5 epochs, against 0.741 (0.707) for the earlier full fine-tuning run with augmentation;
+# that run's positive mask predates the evidence-only promotion of tao-pytorch's bbc6fbf.
+description: >-
+  TAO's SigLIP2 PAS LoRA fine-tuning: LoRA adapters (rank 64, alpha 128) on the attention projections of the
+  last 24 blocks of both towers, the original weights frozen; TAO's LoRA learning rates (vision 9.1e-6,
+  text 2.9e-5), weight decay 0.00225 and no warm-up; fp16 with gradient clipping at 1.0; pairs whose PAS
+  attributes and accessories match count as positives; batch 64 with 8 accumulation steps (512 samples per
+  step), 5 epochs, no image augmentation.
+default: true
+config:
+  train:
+    num_epochs: 5
+    accumulation_steps: 8
+    optim:
+      vision_lr: 9.13971426614473e-06
+      text_lr: 2.9080338560326244e-05
+      weight_decay: 0.002249987748436666
+      warmup_steps: 0
+    precision: fp16
+    grad_clip_norm: 1.0
+    siglip_loss_mask_mode: attribute_plus_accessory_match_positive
+  dataset:
+    train:
+      batch_size: 64
+      num_workers: 16
+    augmentation:
+      enabled: false
+  peft:
+    enabled: true
+    method: lora
+    train_logit_calibration: true
+    vision:
+      mode: lora
+      target_modules: [q_proj, k_proj, v_proj, out_proj]
+      num_last_blocks: 24
+      rank: 64
+      alpha: 128
+      dropout: 0.10093809460006695
+    text:
+      mode: lora
+      target_modules: [q_proj, k_proj, v_proj, out_proj]
+      num_last_blocks: 24
+      rank: 64
+      alpha: 128
+      dropout: 0.009450008726896691

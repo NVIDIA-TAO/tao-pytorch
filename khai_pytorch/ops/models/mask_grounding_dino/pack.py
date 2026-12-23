@@ -24,7 +24,7 @@ class MaskGroundingDinoPack(ModelPack):
     inferencer_class = ".scripts.inference:MgdInferencer"
     evaluator_class = ".scripts.evaluate:MgdEvaluator"
     trainer_class = ".scripts.train:MgdTrainer"
-    data_enhancer_class = ".scripts.enhance:MgdDataEnhancer"
+    embedder_class = ".scripts.embed:MgdEmbedder"
     device = None  # Set by build_model.
 
     def build_model(self, checkpoint):

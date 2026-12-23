@@ -13,14 +13,16 @@ pack's ``quantize_exclude`` or the ``exclude`` param are not quantized, nor are 
 (e.g. ``nn.MultiheadAttention``'s ``out_proj``, whose weight the attention function reads directly): their quantizers
 have no range, so they are disabled and the modules join ``excluded``.
 """
-from collections.abc import Callable, Iterable, Mapping
 import random
-from typing import Any
+from collections.abc import Callable, Iterable, Mapping
+from typing import Any, ClassVar
 
-from khai.core.cv.loading import load
-from khai.core.cv.vocab import CalibrationAlgorithm, Hook, Method, QuantizedPrecision
-from khai.op.registry import register
+from khai.core.cv.api import load
+from khai.core.cv.api import CalibrationAlgorithm, Hook, QuantizedPrecision
+from khai.op.api import register
+
 from khai_pytorch.ops.methods.packs import Samples
+from khai_pytorch.ops.methods.quantize import params
 from khai_pytorch.ops.methods.quantize.base import QuantizeMethod, Quantizing
 
 TOOL = "modelopt"
@@ -107,9 +109,12 @@ def calibration_rows(calibration: Samples, count: int, seed: int | None) -> list
     return random.Random(seed).sample(rows, count) if seed is not None else rows[:count]
 
 
-@register(Method.PTQ_INT8)
+@register("ptq_int8")
 class PtqInt8(QuantizeMethod):
     """Post-training INT8 quantization (ModelOpt), calibrated on the calibration role."""
+
+    params_model = params.PtqInt8
+    defaults: ClassVar[dict] = {"calibration_samples": 512, "algorithm": "max", "exclude": [], "per_channel_weights": True}
 
     requires = (Hook.EXPORT,)
     precision = QuantizedPrecision.INT8

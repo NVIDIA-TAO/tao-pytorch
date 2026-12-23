@@ -1,0 +1,29 @@
+{
+  "defaults": {
+    "kd_weight": 0.5,
+    "temperature": 4.0
+  },
+  "schema": {
+    "additionalProperties": false,
+    "description": "Temperature-scaled KL to the teacher's outputs plus the task loss.",
+    "properties": {
+      "kd_weight": {
+        "maximum": 1,
+        "minimum": 0,
+        "title": "Kd Weight",
+        "type": "number"
+      },
+      "temperature": {
+        "exclusiveMinimum": 0,
+        "title": "Temperature",
+        "type": "number"
+      }
+    },
+    "required": [
+      "temperature",
+      "kd_weight"
+    ],
+    "title": "LogitKD",
+    "type": "object"
+  }
+}

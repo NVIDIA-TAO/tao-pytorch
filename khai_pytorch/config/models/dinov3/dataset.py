@@ -5,7 +5,7 @@
 from pydantic import Field
 
 from khai_pytorch.config.common.fields import HFlipProbability
-from khai.core.cv.schema.common import Document, PositiveFloat
+from khai.core.cv.api import Document, PositiveFloat
 
 
 class DINOv3AugmentationConfig(Document):

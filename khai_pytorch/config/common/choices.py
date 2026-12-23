@@ -4,7 +4,7 @@
 
 from enum import Enum
 
-from khai.core.cv.vocab import Name
+from khai.core.cv.api import Name
 
 
 class Device(Name):
@@ -35,6 +35,13 @@ class IntervalUnit(Name):
     STEP = "step"
 
 
+class ImageInput(Name):
+    """What an image graph input takes (``ExportConfig.image_input``)."""
+
+    UINT8 = "uint8"  # resized pixels, 0-255; the graph scales and normalizes them
+    FLOAT32 = "float32"  # resized, scaled and normalized outside the graph
+
+
 class ImageChannels(int, Enum):
     """Image input channels: grayscale or RGB."""
 
@@ -55,10 +62,3 @@ class ModelDtype(Name):
     FLOAT32 = "float32"
     BFLOAT16 = "bfloat16"
     FLOAT16 = "float16"
-
-
-class TrtDataType(Name):
-    """TensorRT floating-point precision."""
-
-    FP32 = "fp32"
-    FP16 = "fp16"

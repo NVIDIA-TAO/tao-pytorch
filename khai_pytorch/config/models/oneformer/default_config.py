@@ -11,7 +11,7 @@ from khai_pytorch.config.common.fields import (
 from khai_pytorch.config.models.oneformer.dataset import OneFormerDatasetConfig
 from khai_pytorch.config.models.oneformer.model import OneFormerModelConfig
 from khai_pytorch.config.models.oneformer.train import OneFormerTrainConfig
-from khai.core.cv.vocab import Name
+from khai.core.cv.api import Name
 
 
 class OneFormerTaskPadding(Name):

@@ -99,12 +99,8 @@ class OneFormerPackTests(unittest.TestCase):
             self.assertEqual((saved["khai_model"], set(saved["criterion"])), ("oneformer", {"logit_scale"}))
             _, output = run("predict", checkpoint, **data)
             self.assertEqual(len(json.loads((output / "measurements.json").read_text())), 3)
-            self.assertIn("miou", run("analyze", checkpoint, **data)[0]["metrics"])
             embedded, output = run("embed", checkpoint, **data)
             self.assertEqual((embedded["embedding_space"], np.load(output / "embeddings.npy").shape), ("oneformer.swin-32.res5-gap.v1", (3, 256)))
-            mined, _ = run("mine", checkpoint, **data, pool=data["dataset"],
-                           options={"policy": {"top_k": 1, "max_samples": 2, "similarity_threshold": -1}})
-            self.assertEqual(mined["status"], "succeeded")
 
             pack.load(checkpoint)
             mask = pack.predict(rows[0], root)["mask"]

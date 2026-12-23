@@ -15,7 +15,7 @@ class MyModelPack(ModelPack):
     inferencer_class = ".scripts.inference:TemplateInferencer"
     evaluator_class = ".scripts.evaluate:TemplateEvaluator"
     trainer_class = ".scripts.train:TemplateTrainer"
-    data_enhancer_class = ".scripts.enhance:TemplateDataEnhancer"
+    embedder_class = ".scripts.embed:TemplateEmbedder"
     exporter_class = ".scripts.export:TemplateExporter"
 
     def build_model(self, checkpoint):

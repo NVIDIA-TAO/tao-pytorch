@@ -1,0 +1,44 @@
+# Object detection: the task contract (schema: khai.core.cv.schema.tasks.TaskProfile). Scoring: khai.op/tasks/detection/boxes/
+id: detection.boxes.v1
+category: detection
+title: Object detection
+description: Locate every object of a fixed class vocabulary with a class-labelled box.
+annotation:
+  data_format: detection.coco-boxes
+  description: 'Per image: objects with class_id and an xyxy box in original pixels; iscrowd objects are matched but never
+    counted as missed.'
+  prediction: '{"boxes": [{"class_id", "box": [x0, y0, x1, y1], "score": 0..1}]}'
+  row_schema:
+    type: object
+    required: [file_name, annotations]
+    properties:
+      sample_id: {type: string}
+      image_id: {type: [integer, string]}
+      file_name: {type: string}
+      annotations:
+        type: array
+        items:
+          type: object
+          required: [class_id, box]
+          properties:
+            class_id: {type: [integer, string]}
+            box:
+              type: array
+              items: {type: number}
+              minItems: 4
+              maxItems: 4
+            iscrowd: {type: boolean}
+metrics:
+- id: bbox_map
+  description: COCO AP averaged over IoU 0.50:0.95 and classes with ground truth (101-point interpolation).
+  direction: maximize
+  unit: fraction
+  aggregation: dataset precision-recall per class and threshold
+  bounds: [0, 1]
+- id: bbox_map_50
+  description: COCO AP at IoU 0.50, averaged over classes with ground truth.
+  direction: maximize
+  unit: fraction
+  aggregation: dataset precision-recall per class
+  bounds: [0, 1]
+protocol: khai-coco-bbox-map.v1

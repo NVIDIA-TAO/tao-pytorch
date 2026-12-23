@@ -1,0 +1,96 @@
+{
+  "defaults": {
+    "algorithm": "max",
+    "calibration_samples": 512,
+    "exclude": [],
+    "per_channel_weights": true
+  },
+  "schema": {
+    "$defs": {
+      "CalibrationAlgorithm": {
+        "description": "How INT8 / FP8 calibration picks activation ranges (``ptq_int8`` param ``algorithm``).",
+        "enum": [
+          "max",
+          "entropy",
+          "percentile",
+          "mse",
+          "smoothquant"
+        ],
+        "title": "CalibrationAlgorithm",
+        "type": "string"
+      }
+    },
+    "additionalProperties": false,
+    "description": "Post-training INT8 quantization (ModelOpt fake quantization, exported as Q/DQ), calibrated on the\ncalibration role with ``algorithm``; ``exclude`` keeps matching modules unquantized.",
+    "properties": {
+      "algorithm": {
+        "$ref": "#/$defs/CalibrationAlgorithm",
+        "default": "max"
+      },
+      "alpha": {
+        "anyOf": [
+          {
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Alpha"
+      },
+      "calibration_samples": {
+        "minimum": 1,
+        "title": "Calibration Samples",
+        "type": "integer"
+      },
+      "exclude": {
+        "default": [],
+        "items": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "title": "Exclude",
+        "type": "array"
+      },
+      "per_channel_weights": {
+        "default": true,
+        "title": "Per Channel Weights",
+        "type": "boolean"
+      },
+      "percentile": {
+        "anyOf": [
+          {
+            "exclusiveMinimum": 0,
+            "maximum": 100,
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Percentile"
+      },
+      "seed": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Seed"
+      }
+    },
+    "required": [
+      "calibration_samples"
+    ],
+    "title": "PtqInt8",
+    "type": "object"
+  }
+}

@@ -1,0 +1,94 @@
+# Model-selection metadata. Runtime defaults and schemas live beside it in this folder.
+contract_version: 1
+id: siglip2-pas
+title: SigLIP2 image/text encoder with PAS training
+description: SigLIP2 image/text encoders with PAS defaults for attribute- and accessory-aware
+  paired training and retrieval relevance. Uses the shared SigLIP2 runtime.
+tasks:
+- embedding.retrieval.v1
+data_format: retrieval.identities
+roles:
+- model
+- embedder
+operations:
+- predict
+- evaluate
+- train
+- embed
+- score
+- infer
+- export
+entry: pack:SigLIP2PasPack
+requirements:
+  device: cuda
+  modules:
+  - torch
+  - transformers
+  - PIL
+  - sentencepiece
+supports_epochs: true
+epochs_path: train.num_epochs
+# Facts the model states about itself (a plan's request can still choose any method): its PAS
+# rows carry attribute prompts, which an analyzer's default_for may match.
+traits:
+- attribute_prompts
+# The model's own method per module, over the resolved defaults: deterministic_v2's gap report feeds
+# its deterministic confusion mining, so the pair is bound together. This manifest level ranks above
+# a described method's default_for (astra_attribute claims attribute_prompts) and the gear's
+# methods; a request's method and a site's methods.<module>.default still override it.
+methods:
+  gap_analysis: deterministic_v2
+  mining: deterministic_v2
+# What a plan proposal shows the user of the configuration (a request's model.config may change them).
+shown_config:
+- model.variant
+- model.image_size
+- model.lora
+- dataset.train.batch_size
+- dataset.augmentation
+- train.optim
+# Settings that change only how the work runs, never what is learned or measured: a run keeps its identity
+# (and its results stay comparable) when one of them changes.
+runtime_config:
+- dataset.train.num_workers
+- dataset.val.num_workers
+- evaluate.num_workers
+- inference.num_workers
+license: Apache-2.0; see the SigLIP2/PAS pack's LICENSE and NOTICE
+family: siglip2
+variants:
+- siglip2-so400m-patch16-naflex
+- siglip2-so400m-patch14-224
+- siglip2-so400m-patch14-384
+- siglip2-so400m-patch16-256
+- siglip2-so400m-patch16-384
+- siglip2-so400m-patch16-512
+- siglip2-g-384
+- siglip2-base-patch16-224
+- siglip2-base-patch16-256
+- siglip2-base-patch16-384
+- siglip2-base-patch16-512
+parameter_count: null
+catalog: []
+# Where the model's files come from (prepared into the site's models store when a plan starts).
+# The PAS teacher starts from Google's SigLIP 2 checkpoint on Hugging Face (a site can serve it from a local
+# copy through stores.sources.mirror).
+sources:
+  weights:
+    config: model.snapshot
+    variant: model.variant
+    variants:
+      siglip2-so400m-patch16-naflex: hf://google/siglip2-so400m-patch16-naflex@main
+      siglip2-so400m-patch14-224: hf://google/siglip2-so400m-patch14-224@main
+      siglip2-so400m-patch14-384: hf://google/siglip2-so400m-patch14-384@main
+      siglip2-so400m-patch16-256: hf://google/siglip2-so400m-patch16-256@main
+      siglip2-so400m-patch16-384: hf://google/siglip2-so400m-patch16-384@main
+      siglip2-so400m-patch16-512: hf://google/siglip2-so400m-patch16-512@main
+      siglip2-g-384: hf://google/siglip2-giant-opt-patch16-384@main
+      siglip2-base-patch16-224: hf://google/siglip2-base-patch16-224@main
+      siglip2-base-patch16-256: hf://google/siglip2-base-patch16-256@main
+      siglip2-base-patch16-384: hf://google/siglip2-base-patch16-384@main
+      siglip2-base-patch16-512: hf://google/siglip2-base-patch16-512@main
+  checkpoint:
+    source: hf://google/siglip2-so400m-patch16-256@main
+    file: model.safetensors

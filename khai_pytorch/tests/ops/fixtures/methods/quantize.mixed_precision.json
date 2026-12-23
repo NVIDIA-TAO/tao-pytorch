@@ -1,0 +1,120 @@
+{
+  "defaults": {
+    "algorithm": "max",
+    "calibration_samples": 512,
+    "exclude": [],
+    "keep_fp16": [],
+    "per_channel_weights": true,
+    "sensitive_layers": 4
+  },
+  "schema": {
+    "$defs": {
+      "CalibrationAlgorithm": {
+        "description": "How INT8 / FP8 calibration picks activation ranges (``ptq_int8`` param ``algorithm``).",
+        "enum": [
+          "max",
+          "entropy",
+          "percentile",
+          "mse",
+          "smoothquant"
+        ],
+        "title": "CalibrationAlgorithm",
+        "type": "string"
+      }
+    },
+    "additionalProperties": false,
+    "description": "INT8 with some layers in FP16: ``keep_fp16`` names them (e.g. the ``next_fit_action`` answer) and wins;\nwithout it the method keeps the ``sensitive_layers`` layers whose quantization costs most accuracy on the\ncalibration samples.",
+    "properties": {
+      "algorithm": {
+        "$ref": "#/$defs/CalibrationAlgorithm",
+        "default": "max"
+      },
+      "alpha": {
+        "anyOf": [
+          {
+            "maximum": 1,
+            "minimum": 0,
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Alpha"
+      },
+      "calibration_samples": {
+        "minimum": 1,
+        "title": "Calibration Samples",
+        "type": "integer"
+      },
+      "exclude": {
+        "default": [],
+        "items": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "title": "Exclude",
+        "type": "array"
+      },
+      "keep_fp16": {
+        "default": [],
+        "items": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "title": "Keep Fp16",
+        "type": "array"
+      },
+      "per_channel_weights": {
+        "default": true,
+        "title": "Per Channel Weights",
+        "type": "boolean"
+      },
+      "percentile": {
+        "anyOf": [
+          {
+            "exclusiveMinimum": 0,
+            "maximum": 100,
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Percentile"
+      },
+      "seed": {
+        "anyOf": [
+          {
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Seed"
+      },
+      "sensitive_layers": {
+        "anyOf": [
+          {
+            "minimum": 1,
+            "type": "integer"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "title": "Sensitive Layers"
+      }
+    },
+    "required": [
+      "calibration_samples"
+    ],
+    "title": "MixedPrecision",
+    "type": "object"
+  }
+}

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """quantize: (checkpoint, calibration data, precision) → quantized checkpoint. The fit ladder's rungs, cheapest first.
 
-Methods (one file each, registered by name; one per ``vocab.FitAction`` rung):
+Methods (one file each, registered by name; one per rung of the fit ladder, ``gear/names.FitAction``):
 
 * ``ptq_fp16``         Cast to FP16 (``keep_fp32`` modules stay in FP32).
 * ``ptq_int8``         Post-training INT8 fake quantization (ModelOpt), calibrated on the calibration role.

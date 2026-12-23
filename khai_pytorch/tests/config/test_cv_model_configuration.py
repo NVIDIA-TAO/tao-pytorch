@@ -2,11 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Selection metadata and runtime configuration remain independent and compatible."""
 
-import pytest
 import yaml
-
-from khai.core.cv.config import load_model, model_schema
-from khai.core.cv.config.models import loader
+from khai.core.cv.config import load_model, loader, model_schema
 from khai.core.cv.schema.packs import ModelMetadata
 from khai_pytorch.config.models.siglip2 import default_config as image_config
 

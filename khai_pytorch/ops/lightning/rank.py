@@ -15,8 +15,8 @@ from pathlib import Path
 
 from khai_pytorch.ops.components.trainer import TrainingJob
 from khai_pytorch.ops.lightning.launch import RelayProgress
-from khai.op.progress import NO_PROGRESS, active
-from khai.op.loader import load_entry, load_manifest
+from khai.op.api import NO_PROGRESS, active
+from khai.op.api import load_entry, load_manifest
 
 
 def main(argv: Sequence[str] | None = None) -> None:

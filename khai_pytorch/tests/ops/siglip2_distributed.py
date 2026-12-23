@@ -9,13 +9,13 @@ from pathlib import Path
 
 import torch
 from khai.core.cv.config import load_model
-from torch import distributed, nn
-from torch.nn import functional
-from torch.nn.parallel import DistributedDataParallel
-
+from khai.op import plugins
 from khai_pytorch.ops.models.siglip2.model.distributed import batch_weight
 from khai_pytorch.ops.models.siglip2.model.loss import PairMetadata
 from khai_pytorch.ops.models.siglip2.model.objective import Features, contrastive_loss
+from torch import distributed, nn
+from torch.nn import functional
+from torch.nn.parallel import DistributedDataParallel
 
 
 class Encoders(nn.Module):
@@ -60,6 +60,8 @@ def reference_loss(features, attributes, options):
 def main():
     """Run uneven 3/2-sample ranks through global and local loss modes."""
     torch.set_num_threads(1)
+    plugins.registries()   # a spawned rank installs no test declarations: activate the plug-ins like a worker
+
     distributed.init_process_group('gloo')
     try:
         rank = int(os.environ['RANK'])

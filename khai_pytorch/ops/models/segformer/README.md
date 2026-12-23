@@ -30,8 +30,7 @@ Lightning trainer, Hydra configuration or mmseg.
 | `scripts/inference.py` | `SegFormerInferencer`: logits upsampled bilinearly to the original size, argmax, channel → class id; CLI |
 | `scripts/evaluate.py` | `SegFormerEvaluator`: shared semantic scoring; CLI |
 | `scripts/train.py` | `SegFormerTrainer`: TAO parameter groups (no decay for norms/biases/position embeddings, 10x decoder LR), AdamW/Adam/SGD, 1% linear warmup then linear decay (or step), pixel-averaged cross entropy ignoring 255; CLI |
-| `scripts/analyze.py` | `SegFormerGapAnalyzer`: shared low-IoU failure analysis; CLI |
-| `scripts/enhance.py` | `SegFormerDataEnhancer`: pooled MiT features (`segformer.<backbone>.mit-gap.v1`) for embedding and mining; CLI |
+| `scripts/embed.py` | `SegFormerEmbedder`: pooled MiT features (`segformer.<backbone>.mit-gap.v1`) for mining; CLI |
 | `scripts/setup.py` | Downloads a Hugging Face SegFormer, writes `model.pth` (TAO keys) and the matching `config.json` |
 | `pack.py` | `SegFormerPack`: names the components, seeds, builds and loads the network |
 | `config/models/segformer/catalog.yaml` | Identity, operations and requirements; defaults and schema are in `config/models/segformer/` |
@@ -66,7 +65,7 @@ python -m $M.train     --checkpoint $C/model.pth --config $C/config.json --data 
 python -m $M.inference --checkpoint $C/model.pth --config $C/config.json --data rows.jsonl        --images images/ --output pred/
 ```
 
-`khai-op train|evaluate|inference|analyze|embed|mine --model segformer ...` covers every operation.
+`khai-op train|evaluate|inference|embed --model segformer ...` covers every operation.
 
 ## Checkpoints
 

@@ -7,16 +7,23 @@ unquantized modules. Finding the ``sensitive_layers`` most sensitive layers on i
 ``keep_fp16`` the Job fails with ``not_implemented``.
 """
 
-from khai.core.cv.vocab import ErrorCode, Method
-from khai.core.errors import CapabilityError
-from khai.op.registry import register
+from typing import ClassVar
+
+from khai.core.cv.api import ErrorCode
+from khai.core.cv.api import CapabilityError
+from khai.op.api import register
+
+from khai_pytorch.ops.methods.quantize import params
 from khai_pytorch.ops.methods.quantize.base import Quantizing
 from khai_pytorch.ops.methods.quantize.ptq_int8 import PtqInt8
 
 
-@register(Method.MIXED_PRECISION)
+@register("mixed_precision")
 class MixedPrecision(PtqInt8):
     """Fit ladder rung mixed_precision: INT8 with the ``keep_fp16`` layers left in floating point."""
+
+    params_model = params.MixedPrecision
+    defaults: ClassVar[dict] = {"calibration_samples": 512, "algorithm": "max", "exclude": [], "per_channel_weights": True, "keep_fp16": [], "sensitive_layers": 4}
 
     def excluded(self, quantizing: Quantizing) -> list[str]:
         """The INT8 exclusions plus ``keep_fp16``; ``CapabilityError`` (``not_implemented``) without it."""

@@ -1,0 +1,149 @@
+# The model gear: what it works on, the workflow a stage of it runs, its own settings and run
+# state, its part of a stage result, what the PlanSupervisor needs to know to choose and judge a
+# stage of it, and the decision points a decide Job answers in this image (each with the JSON
+# Schema of its answer and the text the gear agent reads before it answers).
+name: model_gear
+title: Model gear
+addresses: [system]                  # it works on an unmet deployment limit (latency, memory)
+workflow: compress                   # the workflow a stage of this gear runs when the request names none
+state: [search_history]              # each search round's student scores; only this gear's steps read or write it
+stops:                               # the gear's own stop causes -> the contract reason a run result reports
+  pareto_converged: no_gain          # the student search stopped improving
+  accuracy_drop_exceeded: no_gain    # no fit rung kept the accuracy within max_drop
+  deployment_met: target_met         # the teacher already meets the deployment guards (check_deployment)
+defaults:
+  values:
+    budget_splits: {search: 0.6, distill: 0.25, reserve: 0.15}   # share of a stage's GPU budget per part
+    student_id_chars: 48             # the longest student id the search writes
+  schema:
+    type: object
+    additionalProperties: false
+    required: [budget_splits, student_id_chars]
+    properties:
+      budget_splits:
+        type: object
+        description: The share of a stage's GPU budget per part; the shares sum to 1.
+        minProperties: 1
+        propertyNames: {enum: [teacher, search, distill, reserve]}
+        additionalProperties: {type: number, minimum: 0, maximum: 1}
+      student_id_chars: {type: integer, minimum: 1}
+methods:                             # the default method of each module the gear's steps use
+  nas: catalog_variant
+  distill: logit_kd
+  quantize: ptq_int8
+result:
+  type: object
+  additionalProperties: false
+  properties:
+    student:
+      type: object
+      description: The student the stage chose, by its model id; absent when none was found
+        within the budget.
+      additionalProperties: false
+      required: [model_id]
+      properties:
+        model_id: {type: string, minLength: 1}
+guide: >-
+  Turns the trained teacher into a smaller student for the deployment target: student search,
+  distillation, quantization, export and the engine build. Choose it after a succeeded stage
+  whose judgment meets the KPI while a performance target (latency, memory) is not met. It is
+  not needed when the teacher misses the KPI or already meets every target, and it cannot start
+  when the attempt has no GPU hours left for it. Judge its result against every target: when all
+  are met, deploy the student (finish with candidate_found and this stage as the candidate); when
+  one is not met, or the stage failed (its step error says why), try the next teacher or finish
+  as exhausted. Its result names the chosen student under student.
+decisions:
+  next_fit_action:
+    component: decide.fit.next-action
+    summary: Choose the next rung of the fit ladder after the rungs measured so far.
+    guide: The next rung of the fit ladder (fp16, int8, mixed_precision, qkd, student or stop),
+      within what the schema and the evidence allow.
+    answer:
+      type: object
+      additionalProperties: true
+      required: [schema_version, action]
+      properties:
+        schema_version: &version {type: integer, const: 1}
+        rationale: &rationale {type: string, minLength: 1}
+        evidence: &evidence {type: array, items: {type: object, additionalProperties: true}}
+        action: {type: string, enum: [fp16, int8, mixed_precision, qkd, student, stop]}
+        keep_fp16: {type: array, items: {type: string, minLength: 1}}
+  pareto_pick:
+    component: student.pareto
+    summary: Keep the Pareto front and pick the student to keep (the rule never asks).
+    guide: Which front member to keep (its guards must hold), within what the schema and the
+      evidence allow.
+    answer:
+      type: object
+      additionalProperties: true
+      required: [schema_version, chosen]
+      properties:
+        schema_version: *version
+        rationale: *rationale
+        evidence: *evidence
+        chosen: {type: string, minLength: 1}
+  search_space:
+    component: student.search
+    summary: Search the declared space for students (the rule never asks).
+    guide: A narrower search space inside the declared one, within what the schema and the
+      evidence allow.
+    answer:
+      type: object
+      additionalProperties: true
+      required: [schema_version, space]
+      properties:
+        schema_version: *version
+        rationale: *rationale
+        evidence: *evidence
+        space: {type: object, additionalProperties: true}
+  student_precision:
+    component: decide.fit.student-precision
+    summary: Choose where a distilled student starts the fit ladder, FP or QKD.
+    guide: FP (quantized further only if a limit is missed) or quantization-aware distillation
+      (qkd), within what the schema and the evidence allow.
+    answer:
+      type: object
+      additionalProperties: true
+      required: [schema_version, qkd]
+      properties:
+        schema_version: *version
+        rationale: *rationale
+        evidence: *evidence
+        qkd: {type: boolean}
+  student_shortfall:
+    component: student.pareto
+    summary: Say what to do when no student holds every guard (the rule never asks).
+    guide: When nothing fits, stop with the best student or propose a plan revision, within what
+      the schema and the evidence allow.
+    answer:
+      type: object
+      additionalProperties: true
+      required: [schema_version, action]
+      properties:
+        schema_version: *version
+        rationale: *rationale
+        evidence: *evidence
+        action: {type: string, enum: [stop_with_best, propose_revision]}
+  students:
+    component: student.search
+    summary: Propose the students to try next (the rule never asks).
+    guide: The candidates to try next, inside the search space, within what the schema and the
+      evidence allow.
+    answer:
+      type: object
+      additionalProperties: true
+      required: [schema_version, students]
+      properties:
+        schema_version: *version
+        rationale: *rationale
+        evidence: *evidence
+        students:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: true
+            required: [spec]
+            properties:
+              spec: {type: object, additionalProperties: true}
+skill: khai-model-gear

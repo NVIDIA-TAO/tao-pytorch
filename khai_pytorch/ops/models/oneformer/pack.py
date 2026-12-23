@@ -25,7 +25,7 @@ class OneFormerPack(ModelPack):
     inferencer_class = ".scripts.inference:OneFormerInferencer"
     evaluator_class = ".scripts.evaluate:OneFormerEvaluator"
     trainer_class = ".scripts.train:OneFormerTrainer"
-    data_enhancer_class = ".scripts.enhance:OneFormerDataEnhancer"
+    embedder_class = ".scripts.embed:OneFormerEmbedder"
     device = None  # Set by build_model.
     load_report = None
     criterion_state = None

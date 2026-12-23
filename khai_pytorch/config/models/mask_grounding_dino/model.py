@@ -7,8 +7,8 @@ from typing import Annotated, Literal
 from pydantic import Field, FiniteFloat
 
 from khai_pytorch.config.common.architecture import TransformerConfig
-from khai.core.cv.schema.common import Count, Fraction, NonNegativeFloat, Positive, PositiveFloat
-from khai.core.cv.vocab import Name
+from khai.core.cv.api import Count, Fraction, NonNegativeFloat, Positive, PositiveFloat
+from khai.core.cv.api import Name
 
 
 class MaskGroundingDinoSwinBackbone(Name):

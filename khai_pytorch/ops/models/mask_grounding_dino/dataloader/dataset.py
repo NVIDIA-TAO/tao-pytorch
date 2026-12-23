@@ -21,16 +21,9 @@ import torch
 from torch.nn import functional as F
 from pycocotools import mask as mask_api
 
+from khai.op.api import child
+
 from khai_pytorch.ops.components.data_module import DataModule
-def child(root, relative):
-    """A path inside ``root``; annotation paths may not escape their image directory."""
-    root = Path(root).resolve()
-    path = (root / relative).resolve()
-    if not path.is_relative_to(root):
-        raise ValueError("Dataset asset escapes its directory")
-    return path
-
-
 def read_rows(path):
     """The rows of a JSONL manifest; an empty dataset is an error."""
     result = [json.loads(line) for line in Path(path).read_text().splitlines() if line.strip()]

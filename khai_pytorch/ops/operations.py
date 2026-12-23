@@ -1,24 +1,52 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""The model stack's Job components: ``PredictOp``, ``EvaluateOp``, ``TrainOp`` and ``ExportOp`` (one model
-binding's native run), built on the runtime's ``ModelOperation``. ``OPERATION_COMPONENTS`` maps each operation to its class.
+"""The model stack's Job components: ``PredictOp``, ``InferOp``, ``EvaluateOp``, ``TrainOp`` and ``ExportOp`` (one
+model binding's native run), built on the runtime's ``ModelOperation``. ``OPERATION_COMPONENTS`` maps each operation
+to its class.
 """
 
+import json
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
-import json
 from pathlib import Path
 from typing import Any
 
-from khai.op.documents import SCHEMA_VERSION
-from khai.core.cv.config.tuning import as_config, check_overrides
-from khai.core.cv.schema.packs import OutputFile
-from khai.core.cv.vocab import ArtifactSchema, ComponentKind, Operation, Role
-from khai.op.components.data import read_jsonl
-from khai.op.datasets import Snapshot, dataset_rows, require_disjoint
-from khai.op.jobs.binding import NativeRun, OperationIO, PackBinding, ScoredData
-from khai.op.jobs.operations import Coverage, Invocation, ModelOperation
-from khai.op.loader import merge, pack_config
+from khai.core.cv.api import (
+    ArtifactSchema,
+    ComponentKind,
+    ErrorCode,
+    OutputFile,
+    Precision,
+    Role,
+    ValidationError,
+    as_config,
+    check_overrides,
+    task_digest,
+)
+from khai.op.api import (
+    SCHEMA_VERSION,
+    Coverage,
+    EmbeddingFiles,
+    Invocation,
+    ScoreFiles,
+    Snapshot,
+    applied_overrides,
+    dataset_rows,
+    installed_digest,
+    merge,
+    pack_config,
+    read_jsonl,
+    require_disjoint,
+)
+
+from khai_pytorch.ops.names import StackOperation
+from khai_pytorch.ops.runtime.binding import (
+    NativeRun,
+    OperationIO,
+    PackBinding,
+    ScoredData,
+)
+from khai_pytorch.ops.runtime.operations import ModelOperation
 
 
 @dataclass(frozen=True)
@@ -43,7 +71,7 @@ class _ScoringOperation(ModelOperation):
         dataset = self._materialize(call, "dataset", role)
         scoring, resolved = call.request.get("scoring"), call.context.resolved
         self.run_native(binding, OperationIO(call.workspace, call.output, call.checkpoint, dataset=dataset, scoring=scoring,
-                                             resolved=resolved))
+                                             resolved=resolved, inputs=call.artifacts.inputs))
         return data, binding.spec.collect(binding, NativeRun(self.operation, call.output),
                                           ScoredData(call.artifacts, data, scoring, resolved))
 
@@ -59,13 +87,16 @@ def analysis_request(binding: Any, call: Invocation, data: Snapshot, records: li
                "protocol": binding.spec.metric["protocol"], "snapshot": call.request["dataset"], **extra}
     if embeddings is not None:
         context["embeddings"] = embeddings
-    return {"schema_version": SCHEMA_VERSION, "task_profile": binding.profile, **options, "context": context}
+    request = {"schema_version": SCHEMA_VERSION, "task_profile": binding.profile, **options, "context": context}
+    if call.request.get("round"):  # the DEFT round the analyzed evaluation belongs to
+        request["iteration"] = call.request["round"]
+    return request
 
 
 class PredictOp(_ScoringOperation):
     """Predict on the proxy snapshot and emit the model analyzer's request."""
 
-    operation, kind = Operation.PREDICT, ComponentKind.INFERENCER
+    operation, kind = StackOperation.PREDICT, ComponentKind.INFERENCER
 
     def execute(self, call: Invocation) -> dict[str, Any]:
         """Predict on the proxy snapshot: the predictions, the gap analyzer's request and the provenance. The request's
@@ -80,10 +111,69 @@ class PredictOp(_ScoringOperation):
                 "provenance": self.provenance(call, Coverage(request["dataset"], Role.PROXY, len(data[1])))}
 
 
+class InferOp(_ScoringOperation):
+    """Infer on the request's snapshot: the serialized predictions the pseudo-labelling reads, in
+    ``predict``'s result shape (the inferencer's shared request/result contract)."""
+
+    operation, kind = StackOperation.INFER, ComponentKind.INFERENCER
+
+    def execute(self, call: Invocation) -> dict[str, Any]:
+        """Predict on the snapshot in its own role (``predict`` is the proxy's; ``infer`` serves any
+        role, e.g. an unlabeled pool for pseudo-labels): the predictions file the native ``infer``
+        flow wrote, the analyzer's request and the provenance."""
+        request = call.request
+        data = dataset_rows(call.artifacts, request["dataset"])
+        role = data[0]["role"]
+        dataset = self._materialize(call, "dataset", role)
+        self.run_native(
+            self.binding,
+            OperationIO(call.workspace, call.output, call.checkpoint, dataset=dataset,
+                        scoring=request.get("scoring"), resolved=call.context.resolved, inputs=call.artifacts.inputs),
+        )
+        result = self.binding.spec._result(self.operation, call.output)
+        records, predictions, _ = self.binding.spec.task.read_predictions(
+            call.output / result["predictions"], data, call.artifacts
+        )
+        analysis = analysis_request(self.binding, call, data, records, predictions)
+        analysis["context"]["dataset_role"] = role
+        return {"schema_version": SCHEMA_VERSION, "analysis_request": {**analysis, "records": records},
+                "predictions": predictions, "assets": [],
+                "provenance": self.provenance(call, Coverage(request["dataset"], role, len(data[1])))}
+
+
+class EmbedOp(ModelOperation):
+    """Embed the request's snapshot in the model's own space (``khai/embeddings@1``): the matrix, the
+    row sample ids and the metadata file a model-free ``mine`` joins under
+    ``options.embeddings.{queries,pool}.{vectors,sample_ids}``.
+    """
+
+    operation, kind = StackOperation.EMBED, ComponentKind.INFERENCER
+
+    def execute(self, call: Invocation) -> dict[str, Any]:
+        """Run the native ``embed`` flow on the request's snapshot and answer its files by reference."""
+        request = call.request
+        data = dataset_rows(call.artifacts, request["dataset"])
+        dataset = self._materialize(call, "dataset", data[0]["role"])
+        self.run_native(
+            self.binding,
+            OperationIO(call.workspace, call.output, call.checkpoint, dataset=dataset,
+                        options=request.get("options"), resolved=call.context.resolved,
+                        inputs=call.artifacts.inputs),
+        )
+        result = self.binding.spec._result(self.operation, call.output)
+        files = EmbeddingFiles.inside(call.output)
+        artifacts = call.artifacts
+        return {"schema_version": SCHEMA_VERSION,
+                "embeddings": artifacts.put_file(files.vectors, ArtifactSchema.EMBEDDINGS),
+                "sample_ids": artifacts.put_file(files.sample_ids, ArtifactSchema.JSON),
+                "embeddings_metadata": artifacts.put_file(files.metadata, ArtifactSchema.JSON),
+                "embedding_space": result["embedding_space"], "count": result["count"]}
+
+
 class EvaluateOp(_ScoringOperation):
     """Measure a checkpoint on a validation or benchmark snapshot."""
 
-    operation, kind = Operation.EVALUATE, ComponentKind.EVALUATOR
+    operation, kind = StackOperation.EVALUATE, ComponentKind.EVALUATOR
 
     def execute(self, call: Invocation) -> dict[str, Any]:
         """Measure the checkpoint on the request's snapshot: the metrics, protocol, predictions, the model's embedding
@@ -95,6 +185,10 @@ class EvaluateOp(_ScoringOperation):
         role = request["dataset_role"]
         data, (records, predictions, assets, metrics, embeddings) = self._run_on_dataset(call, role)
         provenance = self.provenance(call, Coverage(request["dataset"], role, len(data[1])))
+        # the scoring provenance the host's KPI values compare: the installed scorer bundle's
+        # digest (the same builder describe publishes) and the task contract's
+        provenance["scorer"] = installed_digest()
+        provenance["task_contract"] = task_digest(self.binding.spec.task.task.profile)
         if request.get("scoring") is not None:
             provenance["scoring"] = request["scoring"]
         result = {"schema_version": SCHEMA_VERSION, "metrics": metrics, "protocol": self.binding.spec.metric["protocol"],
@@ -114,7 +208,7 @@ class TrainOp(ModelOperation):
     snapshot (the ``train`` workflow).
     """
 
-    operation, kind = Operation.TRAIN, ComponentKind.TRAINER
+    operation, kind = StackOperation.TRAIN, ComponentKind.TRAINER
 
     def execute(self, call: Invocation) -> dict[str, Any]:
         """Fine-tune on the request's ``training`` snapshot, or on its exact ``selection`` from the mining pool: the new
@@ -142,11 +236,12 @@ class TrainOp(ModelOperation):
         validation = self._materialize(call, "validation", Role.PROXY)
         epochs = self._requested_epochs(request)
         candidate = self._train(call, binding, OperationIO(call.workspace, call.output, call.checkpoint, mining=mining,
-                                                         validation=validation, training=training, epochs=epochs))
+                                                         validation=validation, training=training, epochs=epochs,
+                                                         overrides=request.get("overrides"), inputs=call.artifacts.inputs))
         provenance = {**self.provenance(call, Coverage(request["pool"], Role.MINING_POOL, len(ids))),
                       "validation": request["validation"], "training_manifest": selected["training_manifest"],
                       **({"epochs": epochs} if epochs is not None else {}),
-                      **self._tuning(request)}
+                      **self._tuning(request), **self._ad_hoc(request)}
         return self._result(call, Trained(candidate, ids, provenance))
 
     def _train_on_snapshot(self, call: Invocation, binding: PackBinding) -> dict[str, Any]:
@@ -160,11 +255,12 @@ class TrainOp(ModelOperation):
         epochs = self._requested_epochs(request)
         manifest = training / binding.spec.data_format.manifest
         candidate = self._train(call, binding, OperationIO(call.workspace, call.output, call.checkpoint, mining=training,
-                                                         validation=validation, training=manifest, epochs=epochs))
+                                                         validation=validation, training=manifest, epochs=epochs,
+                                                         overrides=request.get("overrides"), inputs=call.artifacts.inputs))
         ids = sorted(training_rows[1])
         provenance = {**self.provenance(call, Coverage(request["training"], Role.TRAINING, len(ids))),
                       "validation": request["validation"], **({"epochs": epochs} if epochs is not None else {}),
-                      **self._tuning(request)}
+                      **self._tuning(request), **self._ad_hoc(request)}
         return self._result(call, Trained(candidate, ids, provenance))
 
     def _tuned(self, request: Mapping[str, Any]) -> PackBinding:
@@ -188,6 +284,16 @@ class TrainOp(ModelOperation):
     def _tuning(request: Mapping[str, Any]) -> dict[str, Any]:
         """The provenance entry of a request's trial ``hyperparameters`` (empty when it carries none)."""
         return {"hyperparameters": request["hyperparameters"]} if request.get("hyperparameters") else {}
+
+    @staticmethod
+    def _ad_hoc(request: Mapping[str, Any]) -> dict[str, Any]:
+        """The provenance entry marking the approved code bundles a request's ``overrides`` ran
+        (``ad_hoc_code``: their digests; empty when it carries none)."""
+        overrides = request.get("overrides")
+        if not overrides:
+            return {}
+        applied = applied_overrides(overrides)
+        return {"ad_hoc_code": sorted({spec["bundle"] for spec in applied.values()})}
 
     def _requested_epochs(self, request: Mapping[str, Any]) -> int | None:
         """The request's per-experiment epochs; raises when the bound model cannot honor them."""
@@ -216,14 +322,22 @@ class TrainOp(ModelOperation):
 class ExportOp(ModelOperation):
     """Export a checkpoint (quantized or not) as ONNX graphs with ``export.json``; every exported file is stored."""
 
-    operation, kind = Operation.EXPORT, ComponentKind.EXPORTER
+    operation, kind = StackOperation.EXPORT, ComponentKind.EXPORTER
 
     def execute(self, call: Invocation) -> dict[str, Any]:
-        """Export the checkpoint: ``export.json`` and every file it lists stored as objects, and the provenance."""
+        """Export the checkpoint: ``export.json`` and every file it lists stored as objects, and the provenance.
+        A requested ``precision`` must be the export's own; ``invalid_settings`` when it is not.
+        """
         binding = self.binding
-        self.run_native(binding, OperationIO(call.workspace, call.output, call.checkpoint, resolved=call.context.resolved))
+        self.run_native(binding, OperationIO(call.workspace, call.output, call.checkpoint,
+                                             resolved=call.context.resolved, inputs=call.artifacts.inputs))
         metadata = binding.spec.export_metadata(call.output)
         document = json.loads(metadata.read_text())
+        wanted = call.request.get("precision")
+        exported = (document.get("quantization") or {}).get("precision") or Precision.FP32.value
+        if wanted is not None and wanted != exported:
+            raise ValidationError(ErrorCode.INVALID_SETTINGS.value,
+                                  f"The checkpoint exports at {exported}, not the requested {wanted}")
         files = [call.artifacts.put_file(metadata.parent / entry["path"], schema)
                  for entry, schema in _exported_files(document)]
         return {"schema_version": SCHEMA_VERSION,
@@ -240,5 +354,34 @@ def _exported_files(document: Mapping[str, Any]) -> list[tuple[Mapping[str, Any]
     return files + [(entry, ArtifactSchema.EXPORT_SIDECAR) for entry in document["sidecars"]]
 
 
-OPERATION_COMPONENTS = {Operation.PREDICT: PredictOp, Operation.EVALUATE: EvaluateOp, Operation.TRAIN: TrainOp,
-                        Operation.EXPORT: ExportOp}
+class ScoreOp(ModelOperation):
+    """Hybrid mining's model half (``khai/mining-score-request@1``): the pool's scores against the
+    failing proxy rows ``options.query_sample_ids`` names, answered as the scores document and its
+    two embedding matrices by reference for a model-free ``select``.
+    """
+
+    operation, kind = StackOperation.SCORE, ComponentKind.ENHANCER
+
+    def execute(self, call: Invocation) -> dict[str, Any]:
+        """Run the native ``score`` flow on the request's ``dataset`` (the proxy the queries come from)
+        and ``pool`` and answer the ``khai.op.mining`` files it wrote by reference."""
+        request = call.request
+        dataset = self._materialize(call, "dataset", dataset_rows(call.artifacts, request["dataset"])[0]["role"])
+        pool = self._materialize(call, "pool", dataset_rows(call.artifacts, request["pool"])[0]["role"])
+        self.run_native(
+            self.binding,
+            OperationIO(call.workspace, call.output, call.checkpoint, dataset=dataset, pool=pool,
+                        options=request.get("options"), resolved=call.context.resolved,
+                        inputs=call.artifacts.inputs),
+        )
+        files = ScoreFiles.inside(call.output)
+        artifacts = call.artifacts
+        return {"schema_version": SCHEMA_VERSION,
+                "scores": {"document": artifacts.put_file(files.document, ArtifactSchema.MINING_SCORES),
+                           "candidates": artifacts.put_file(files.candidates, ArtifactSchema.MINING_EMBEDDINGS),
+                           "queries": artifacts.put_file(files.queries, ArtifactSchema.MINING_EMBEDDINGS)}}
+
+
+OPERATION_COMPONENTS = {StackOperation.PREDICT: PredictOp, StackOperation.INFER: InferOp,
+                        StackOperation.EMBED: EmbedOp, StackOperation.EVALUATE: EvaluateOp,
+                        StackOperation.TRAIN: TrainOp, StackOperation.EXPORT: ExportOp, StackOperation.SCORE: ScoreOp}

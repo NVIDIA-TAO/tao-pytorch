@@ -23,7 +23,7 @@ import torchvision.transforms.functional as TF
 from khai_pytorch.ops.components.data_module import DataModule
 from khai_pytorch.ops.models.oneformer.model import class_ids
 from khai_pytorch.ops.models.oneformer.model.tokenizer import Tokenizer
-from khai.op.tasks.common import load_array
+from khai.op.api import load_array
 
 TASK_TEXT = "the task is semantic"
 SIZE_DIVISIBILITY = 32

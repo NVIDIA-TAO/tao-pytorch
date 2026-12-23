@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from huggingface_hub import snapshot_download
-from khai.core.cv.config import load_model
+from khai.core.cv.api import load_model
 from khai_pytorch.config.models.siglip2.model import SIGLIP2_VARIANTS
 
 from khai_pytorch.ops.models.siglip2.utils.snapshot import release

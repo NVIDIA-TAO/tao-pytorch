@@ -1,0 +1,18 @@
+# Train: fine-tune one model on a training set the user already has; the proxy (validation) set picks the better checkpoint.
+id: train
+version: 1
+title: Fine-tune
+description: >-
+  Evaluate the start checkpoint on the proxy set, fine-tune on the training set (validating on the proxy set),
+  re-evaluate on the proxy set and keep the better checkpoint.
+settings:
+  epochs: {type: integer, minimum: 1, description: "Training epochs; omit to use the model default"}
+optional_roles: [benchmark]
+baseline:
+  - {step: evaluate, id: baseline, role: proxy, stop_at_kpi: false}
+round:
+  - {step: train, data: training, validate_on: proxy, epochs: {$setting: epochs}}
+  - {step: evaluate, of: candidate, role: proxy}
+  - {step: keep_best, id: best}
+rounds: 1
+stops: [target_met, max_rounds]

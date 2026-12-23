@@ -1,19 +1,17 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""The built-in models' ``Tunable`` marks resolve to search domains; the search-space helpers check
-spaces, overrides and trial configs against the real model schemas."""
+"""The built-in models' ``Tunable`` marks resolve to search domains; the configuration helpers check
+spaces and overrides against the real model schemas."""
 
 import pytest
-
 from khai.core.cv.config import model_schema
 from khai.core.cv.config.tuning import (
     as_config,
     check_overrides,
-    check_space,
-    default_space,
-    merge_space,
-    trial_config,
+    configuration_space,
+    merge_configuration_space,
     tunable_fields,
+    tunable_map,
 )
 from khai.core.cv.schema.common import HyperparameterSpace, ParamRange
 
@@ -64,10 +62,11 @@ def test_mask_grounding_dinos_string_typed_rates_are_not_tunable():
 
 # ---- search spaces and trial configs ------------------------------------------------------------------
 SIGLIP2 = model_schema("siglip2")
+SIGLIP2_CONFIGURATION = {"schema": SIGLIP2, "defaults": {}, "tunable": tunable_map(SIGLIP2)}
 
 
 def test_the_default_space_holds_the_default_search_params_typed():
-    space = default_space(SIGLIP2)
+    space = configuration_space(SIGLIP2_CONFIGURATION)
     params = space.params
     assert set(params) == {
         "train.optim.vision_lr",
@@ -82,17 +81,17 @@ def test_the_default_space_holds_the_default_search_params_typed():
 
 
 def test_merge_space_adds_replaces_and_removes_only_tunable_paths():
-    base = default_space(SIGLIP2)
+    base = configuration_space(SIGLIP2_CONFIGURATION)
     override = HyperparameterSpace.parse(
         {"params": {"train.optim.vision_lr": {"low": 1e-5, "high": 1e-4}}}
     )
-    merged = merge_space(base, override, SIGLIP2)
+    merged = merge_configuration_space(base, override, SIGLIP2_CONFIGURATION)
     assert merged.params["train.optim.vision_lr"].high == 1e-4
     assert merged.params["train.optim.vision_lr"].type == "number"
-    removed = merge_space(
+    removed = merge_configuration_space(
         base,
         HyperparameterSpace.parse({"params": {"train.optim.scheduler": None}}),
-        SIGLIP2,
+        SIGLIP2_CONFIGURATION,
     )
     assert "train.optim.scheduler" not in removed.params
     for bad in (
@@ -101,13 +100,16 @@ def test_merge_space_adds_replaces_and_removes_only_tunable_paths():
         {"params": {path: None for path in base.params}},  # empties the space
     ):
         with pytest.raises(ValueError):
-            merge_space(base, HyperparameterSpace.parse(bad), SIGLIP2)
+            merge_configuration_space(base, HyperparameterSpace.parse(bad), SIGLIP2_CONFIGURATION)
 
 
-def test_check_space_rejects_untunable_paths_and_invalid_ranges():
+def test_a_merged_space_rejects_untunable_paths_and_invalid_ranges():
+    base = configuration_space(SIGLIP2_CONFIGURATION)
     with pytest.raises(ValueError, match="tunable"):
-        check_space(
-            HyperparameterSpace.parse({"params": {"train.lr": {"low": 0, "high": 1}}}), SIGLIP2
+        merge_configuration_space(
+            base,
+            HyperparameterSpace.parse({"params": {"train.lr": {"low": 0, "high": 1}}}),
+            SIGLIP2_CONFIGURATION,
         )
 
 
@@ -128,24 +130,6 @@ def test_as_config_nests_dot_paths():
         "train": {"num_epochs": 5},
         "peft": {"vision": {"rank": 8}},
     }
-
-
-def test_trial_config_merges_and_validates_against_the_builtin_model():
-    config = trial_config("siglip2", {}, {"train.num_epochs": 5, "train.optim.vision_lr": 1e-4})
-    assert config["train"]["num_epochs"] == 5
-    assert config["train"]["optim"]["vision_lr"] == 1e-4
-    with pytest.raises(ValueError):
-        trial_config("siglip2", {}, {"train.num_epochs": 0})
-    with pytest.raises(ValueError):
-        trial_config("siglip2", {}, {"train.optim.betas": [0.9, 0.9]})
-
-
-def test_trial_config_validates_against_a_manifest_schema():
-    manifest = {"defaults": {"train": {"num_epochs": 10}}, "config_schema": SIGLIP2}
-    config = trial_config(manifest, {}, {"train.num_epochs": 3})
-    assert config["train"]["num_epochs"] == 3
-    with pytest.raises(ValueError):
-        trial_config(manifest, {}, {"train.num_epochs": "many"})
 
 
 def test_a_param_range_needs_bounds_or_choices():

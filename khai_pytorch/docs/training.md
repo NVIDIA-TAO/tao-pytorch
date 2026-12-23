@@ -50,7 +50,7 @@ A pack writes the same `Trainer` hooks as before (`build_optimizer`, `training_s
 - Epoch metrics: the epoch's sample-weighted mean loss and `on_epoch_end`'s metrics (validation) become one `training.json` record, one `ModelPack.report_epoch` line and logger metrics (`train/epoch_loss`, `val/<metric>`); `train/loss` and `train/lr` per step every `train.log_every_n_steps`.
 - `model.pth` is written by rank zero only after every epoch finished: a cancelled, failed or interrupted run never publishes one.
 
-Settings come from the experiment's `train` section (`khai.core.cv.config.common.common_config.TrainConfig`: `checkpoint_interval`, `resume_training_checkpoint_path`, `log_every_n_steps`, ...) when the pack has one; a pack configured with flat settings trains with the defaults.
+Settings come from the experiment's `train` section (`khai_pytorch.config.common.common_config.TrainConfig`: `checkpoint_interval`, `resume_training_checkpoint_path`, `log_every_n_steps`, ...) when the pack has one; a pack configured with flat settings trains with the defaults.
 
 ### Resume (epoch boundary)
 
@@ -59,6 +59,18 @@ Settings come from the experiment's `train` section (`khai.core.cv.config.common
 ### Several GPUs
 
 `world_size() > 1` (SigLIP2: `train.num_gpus x train.num_nodes`) launches `torchrun` ranks under the Job's process (`launch` / `rank`). The Job's process frees its model, supervises the ranks (their output goes to `distributed.log`), relays rank zero's progress into `progress.jsonl` (it stays the only writer) and keeps the Job's cancel and deadline: `Cancelled` stops the whole process group. Each rank runs Lightning DDP (`nccl` on GPUs, `gloo` on CPU) on its `train.gpu_ids` device. Multi-node needs an external rendezvous and is refused.
+
+### SigLIP2/PAS validation
+
+In-training retrieval validation accepts paired image/caption rows or explicit `gallery` and
+`query` roles. Gallery-only rows need no caption; query-only rows supply `caption` or `text`
+and never add an image to the gallery. Role-less paired rows and `role: both` participate in
+both sets. Images are deduplicated within the declared gallery, and metrics average only
+queries. Empty gallery/query sets and unsupported roles are refused.
+
+This keeps the configured validation relevance policy: paired filenames, scalar attributes,
+or scalar attributes plus accessories. It does not invent captions, change training samples,
+or change the `val/pas/overall_*` metric names used by checkpoint selection.
 
 ## Experiment tracking (Weights & Biases)
 
@@ -81,11 +93,11 @@ The experiment's `wandb` section (`WandBConfig`) turns tracking on:
 
 `export` calls `ModelPack.export(output)` -> `Exporter.export`. The base owns: the export device (`export.on_cpu`, `export.gpu_id`; a pack's `prepare("export")` may load the weights straight onto it), an eval copy of the model (float32; float16 for an FP16-quantized checkpoint), `export.onnx_file` inside the output (default `model.onnx`), `torch.onnx.export` per graph (`export.opset_version`; a dynamic batch dimension when `export.batch_size` is -1; one `<graph>.data` external-data file for a graph over the protobuf limit), `onnx.checker` on every graph, an atomic move out of a temporary directory, no overwrite (`FileExistsError`) and `export.json`.
 
-`export.json` is tao-core's `khai.export.v1` (`khai.core.cv.schema.export.ExportMetadata`), checked before it is written: per graph its typed inputs and outputs (dtype and shape from tracing, `batch` for the dynamic axis, a role such as `image` or `embedding`), the file's sha256 and size, its external data, the preprocessing of its inputs and the embedding spaces of its outputs; the sidecar files; `source` (the checkpoint's sha256); `quantization` (from a quantized checkpoint, else null); the producer's versions; `validation.onnx_checker`. A pack's `ExportSpec` names the graph (`name`), the tensor `roles`, the `preprocess` steps and the `embeddings`; the base fills in everything traced or hashed.
+`export.json` is tao-khai's `khai.export.v1` (`khai.core.cv.schema.export.ExportMetadata`), checked before it is written: per graph its typed inputs and outputs (dtype and shape from tracing, `batch` for the dynamic axis, a role such as `image` or `embedding`), the file's sha256 and size, its external data, the preprocessing of its inputs and the embedding spaces of its outputs; the sidecar files; `source` (the checkpoint's sha256); `quantization` (from a quantized checkpoint, else null); the producer's versions; `validation.onnx_checker`. A pack's `ExportSpec` names the graph (`name`), the tensor `roles`, the `preprocess` steps and the `embeddings`; the base fills in everything traced or hashed.
 
 A quantized checkpoint (`ops/methods/quantize/`, `ops/quantization.py`) is loaded by `ModelPack.load` on the pack's `build_architecture`, so `evaluate` scores the quantized model and `export` writes its quantizers as QuantizeLinear / DequantizeLinear nodes (INT8). ONNX Runtime matches the fake-quantized model only with graph optimizations off (`ORT_DISABLE_ALL`): its optimized CPU kernels run real INT8 arithmetic and differ.
 
-A pack implements `specs(model, target)`; `sidecars(model, directory, target)` adds deployment files (SigLIP2: `model_processor/`, `model_config.json`). TensorRT engines stay with `_deploy/methods/compile` (and SigLIP2's standalone `gen_trt_engine`).
+A pack implements `specs(model, target)`; `sidecars(model, directory, target)` adds deployment files (SigLIP2: `model_processor/`, `model_config.json`). TensorRT engines are built by the deploy stack (tao-deploy's `compile.tensorrt`) from the graphs and `export.json` alone; this repository builds none and declares no engine-build setting.
 
 ## Dependencies
 
@@ -108,7 +120,7 @@ The GPU image installs `models` (all of them). Imports stay lazy: `khai_pytorch.
 | `TAOStatusLogger` / `status.json` | `progress.jsonl`, `result.json`, `manifest.json` (with cancel and deadline) |
 | `utils/mlops/wandb.py` | `_model/lightning/loggers.py` (offline by default, redacted config, no login in code) |
 | `scripts/export.py` per network | `Exporter` base + the pack's `specs` |
-| `gen_trt_engine` | `_deploy/methods/compile` |
+| `gen_trt_engine` | the deploy stack's `compile.tensorrt` (tao-deploy), from the export's `export.json` |
 
 ## Limitations
 

@@ -18,8 +18,8 @@ from khai_pytorch.config.common.peft import (
     LoRARank,
     LoRATargetConfig,
 )
-from khai.core.cv.schema.common import Count, Document, NonNegativeFloat, Positive, PositiveFloat
-from khai.core.cv.vocab import Name
+from khai.core.cv.api import Count, Document, NonNegativeFloat, Positive, PositiveFloat
+from khai.core.cv.api import Name
 
 
 class SigLIP2LRScheduler(Name):
@@ -137,21 +137,6 @@ class SigLIP2TrainConfig(TrainConfig):
         description="Batch-hard triplet loss weight; 0 disables it.",
     )
     triplet_margin: NonNegativeFloat = Field(default=0.2, description="Triplet loss margin.")
-    pa_loss_weight: Literal[0.0] | None = Field(
-        default=None,
-        description="PA-loss weight; unresolved placeholder (must stay null).",
-    )
-    pa_margin: NonNegativeFloat | None = Field(
-        default=None,
-        description="PA-loss margin; unresolved placeholder (null).",
-    )
-    pa_inverse_temperature: PositiveFloat | None = Field(
-        default=None,
-        description="PA-loss inverse temperature; unresolved placeholder (null).",
-    )
-    pa_top_ratio: PositiveFloat | None = Field(
-        default=None, le=1, description="PA-loss top ratio; unresolved placeholder (null)."
-    )
     logit_scale_min: float = Field(
         default=0.0, allow_inf_nan=False, description="Lower clamp for the learned logit scale."
     )

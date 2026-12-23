@@ -33,7 +33,7 @@ my_model/
   dataloader/        DataModule subclass: datasets, image loading, transforms, target encoding
   model/             network code (reuse models/backbones/ instead of copying)
   utils/             helpers shared by the folders above
-  scripts/           one module per component: inference.py, evaluate.py, train.py, analyze.py, enhance.py;
+  scripts/           one module per component: inference.py, evaluate.py, train.py, embed.py;
                      optional export.py (Exporter) and setup.py (asset download, checkpoint conversion)
   LICENSE, NOTICE    upstream license files when code is adapted
 ```
@@ -49,20 +49,19 @@ my_model/
 | `Inferencer` | `forward`, `postprocess`; optional `context` (e.g. `torch.inference_mode`) | `scripts/inference.py` |
 | `Evaluator` | optional `extra_metrics` (diagnostics); it cannot override the task's shared scoring | `scripts/evaluate.py` |
 | `Trainer` | `build_optimizer`, `training_step(sample) -> loss`, `save_checkpoint`; optional `setup`, `default_epochs`, `batch_size`, `accumulation_steps`, `build_scheduler`, `clip_norm`, `precision`, `train_dataloader`, per-step hooks (`on_epoch_start`, `on_batch_start`, `on_optimizer_step`, `on_epoch_end` -> validation metrics), resume hooks (`training_state`, `load_training_state`, `check_resume`), process layout (`world_size`, `num_nodes`). The core runs them on PyTorch Lightning ([training](training.md)) | `scripts/train.py` |
-| `GapAnalyzer` | optional `observations` (extra failure kinds), `slices`, `hardness` | `scripts/analyze.py` |
-| `DataEnhancer` | `embed_one` (model features) to mine in the model's own space; optional `accept`, `filter` | `scripts/enhance.py` |
-| `Exporter` | `specs(model, target) -> [ExportSpec]` (graphs to trace); optional `prepare`, `sidecars` | `scripts/export.py` |
+| `Embedder` | `embed_one` (model features), so mining can select in the model's own space; optional `embedding_space` | `scripts/embed.py` |
+| `Exporter` | `specs(model, target) -> [ExportSpec]` (graphs to trace); optional `prepare`, `sidecars`. An `ExportSpec` may carry `postprocess` — the `export.json` entries decoding graph outputs into the task's prediction fields (`khai.op.postprocess` steps or `in_graph`) — only where the pack's `Inferencer.postprocess` is exactly expressible in the vocabulary (siglip2's float cast is; the class-id remaps and score fusions of the segmentation packs are not, so those graphs carry none and engine accuracy is `postprocess_missing` for them) | `scripts/export.py` |
 
 `ModelPack.selfcheck()` may add readiness facts and blockers (assets, licenses).
 
 ## Operations
 
-In KHAI every operation is one Job: `khai-op run --job job.json --inputs DIR --outputs DIR` in the operation container ([decisions](decisions.md#harness-host-and-operation-container-one-job-per-operation)). `job.json` is an `OperationRequest` whose payload is a `PackJob` (`khai.core.cv.schema.packs`). The Job runs a runner component, a dataset service, or a flow a stack plug-in registers (`Registries.flows`: the model stack's `khai_pytorch.ops.flows` — `predict`, `evaluate`, `train`, `infer`, `export` — and the data stack's `khai_data_services.ops.flows` — `analyze`, `embed`, `mine`, `pseudo_label`); other operations in `khai.core.cv.vocab.Operation` belong to gear modules that are not built yet. Training, inference, export and tracking: [training](training.md). Outputs: `result.json`, `operation.log`, `manifest.json` (every output file with its sha256).
+In KHAI every operation is one Job: `khai-op run --job job.json --inputs DIR --outputs DIR` in the operation container ([decisions](decisions.md#harness-host-and-operation-container-one-job-per-operation)). `job.json` is an `OperationRequest` whose payload is a `PackJob` (`khai.core.cv.schema.packs`). The Job runs a runner component, a dataset service, or a flow a stack plug-in registers (`Registries.flows`: the model stack's `khai_pytorch.ops.flows` — `predict`, `evaluate`, `train`, `infer`, `export`, `embed`, `score`; the data stack's `analyze`, `mine`, `select` and `pseudo_label` are model-free services that read the files these flows save); any other operation is a gear's own name, valid when an image's describe document offers it (`khai.core.cv.vocab.Operation` lists only tao-khai's own). Training, inference, export and tracking: [training](training.md). Outputs: `result.json`, `operation.log`, `manifest.json` (every output file with its sha256).
 
 The same flows run directly for any pack location, with the same arguments for every model:
 
 ```bash
-khai-op train|evaluate|infer|inference|analyze|embed|mine|pseudo_label (--pack DIR | --model ID) \
+khai-op train|evaluate|infer|inference|embed|score (--pack DIR | --model ID) \
     --checkpoint C --data rows.jsonl --images DIR --output OUT [--config cfg.json]   # see --help per command
 khai-op export (--pack DIR | --model ID) --checkpoint C --output OUT [--config cfg.json]   # no data
 khai-op list                                                                       # built-in packs
@@ -73,7 +72,7 @@ khai-op selfcheck (--pack DIR | --model ID) [--config cfg.json]                 
 ## Add a model
 
 1. Copy the template: `cp -r khai_pytorch/ops/models/_template khai_pytorch/ops/models/my_model` (folder names use underscores, manifest ids hyphens).
-2. For a built-in pack, add `catalog.yaml`, typed configuration sections, `default_config.ExperimentConfig`, and `experiment.yaml` in tao-khai's `khai/core/cv/config/models/my_model/`: khai reads only its built-in configurations, so a model configured in `khai_pytorch/config/models/` is not listed by khai's catalog or the worker. Delete the template's `manifest.json`. External packs keep their complete `manifest.json`. Add `embed` only when `DataEnhancer.embed_one` is implemented.
+2. For a built-in pack, add `catalog.yaml`, typed configuration sections, `default_config.ExperimentConfig`, and `experiment.yaml` in `khai_pytorch/config/models/my_model/`: the model plug-in's `config_package` publishes them to khai's catalog and the worker. Delete the template's `manifest.json`. External packs keep their complete `manifest.json`. Add `embed` only when `Embedder.embed_one` is implemented.
 3. Fill in every `TODO` of the layout and the README. For referring segmentation, a prediction is `{"mask": bool array (H, W) or None, "no_target": bool}`. Do not compute metrics in the model.
 4. Check the environment: `khai-op list`, `khai-op selfcheck --pack khai_pytorch/ops/models/my_model`.
 5. Bind it: a binding (the host's binding catalog in khai.harness, `khai.harness.cv.registries.bindings.BindingCatalog`, built by the composition root) names `id`, `model`, optionally `pack` (a directory; default the built-in pack), `config`, `options`, `timeout_seconds`, `operations`, `requirements`. No host code is needed. A binding's identity covers the pack's source files, its configuration, its manifest and the installed khai.op sources, so editing any of them invalidates it.
@@ -83,9 +82,9 @@ khai-op selfcheck (--pack DIR | --model ID) [--config cfg.json]                 
 
 A task is written once and shared by every model of it, so results are comparable.
 
-1. Write the profile in khai, `khai/core/cv/catalog/tasks/<category>/<name>.yaml`: identity, annotation contract, metrics (direction, unit, bounds; the first is the KPI), protocol and its constants, scoring options schema, gap-analysis kinds and slices.
-2. Add `khai/op/tasks/<category>/<name>/` (in tao-khai): `evaluation.py` with the `Task` subclass (`score` per sample, `metrics` per dataset; `score_all` for dataset-level scoring such as retrieval) and `TASK`; `gap_analyzer.py` with its `GapAnalyzer` subclass and `ANALYZER`; `__init__.py` re-exporting them. The analyzer works from the saved measurement and the row alone. Shared math is in `tasks/common.py`.
-3. Register it in `tasks/__init__.py`; test scoring in `tests/unit/packs/test_tasks.py` (ideally against an independent reference) and the analyzer in `tests/unit/packs/test_gap_analyzers.py`.
+1. Write the profile here, `khai_pytorch/config/tasks/<category>/<name>.yaml` (kind `khai/task-contract@1`, schema `khai.core.cv.schema.tasks.TaskProfile`): identity, annotation contract, metrics (direction, unit, bounds; the first is the KPI), protocol and its constants, scoring options schema. The model plug-in's `tasks_package` publishes it; a task of another image is staged per Job as a `task_contract` document.
+2. Add the task in three layers, one per gear. In tao-khai `khai/op/tasks/<category>/<name>/`: the `TaskContract` and `TaskCodec` (and `TASK`, the façade) — row identities, assets, serialize and pseudo-labels. The scorer belongs to this repository: `khai_pytorch/scoring/<category>/<name>.py` — one `Scorer` subclass (`score` per sample, `metrics` per dataset; `score_all` for dataset-level scoring such as retrieval) added to `khai_pytorch/scoring/__init__.py`'s `SCORERS` (shared math in `khai_pytorch/scoring/common.py`). The gap analyzer belongs to the data gear (tao-data-services `ops/tasks/<category>/<name>/gap_analyzer.py`); it works from the saved measurement and the row alone.
+3. `khai.op.tasks` builds its `Task` façade from the declared profile (a task id needing a codec override joins `khai.op`'s `_CODECS`); test scoring in `tests/ops/unit/scoring/` (ideally against an independent reference) and the analyzer in the data gear's tests.
 
 The runner wraps every registered task in one generic adapter (`jobs/tasks.py`); nothing else is needed. Registered tasks: `khai.op.tasks.profiles()`.
 

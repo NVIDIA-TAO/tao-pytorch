@@ -13,19 +13,19 @@ starts ``torch.distributed.run`` with ``python -m khai_pytorch.ops.lightning.ran
 
 The parent frees its copy of the model first: the ranks load their own.
 """
-from dataclasses import asdict
 import json
 import os
-from pathlib import Path
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
+from dataclasses import asdict
+from pathlib import Path
 from typing import Any
 
-from khai.core.cv.loading import optional_module
-from khai.core.cv.schema.packs import OutputFile
-from khai.op.progress import Progress, Update
+from khai.core.cv.api import OutputFile, optional_module
+from khai.op.api import Progress, Update
 
 torch = optional_module("torch")
 
@@ -52,9 +52,32 @@ def read_relay(path: Path) -> Update | None:
         return None
 
 
+def rendezvous() -> list[str]:
+    """The torchrun rendezvous arguments of one single-node run: a static C10d store on loopback (a free port
+    chosen now). ``--standalone``'s dynamic rendezvous resolves the host's own name, which stalls forever on
+    hosts whose hostname does not resolve (e.g. macOS without a DNS entry); a literal loopback address never
+    touches the resolver.
+    """
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    return ["--rdzv_backend", "static", "--master_addr", "127.0.0.1", "--master_port", str(port)]
+
+
+def environment() -> dict[str, str]:
+    """The environment the local ranks run with: the caller's, with ``GLOO_SOCKET_IFNAME`` defaulting to the
+    loopback interface. The launcher supervises one node's ranks only, so gloo never needs an external interface;
+    the default keeps single-node runs working on hosts whose hostname does not resolve (e.g. macOS without a
+    DNS entry), where gloo's hostname lookup would stall the rendezvous.
+    """
+    env = dict(os.environ)
+    env.setdefault("GLOO_SOCKET_IFNAME", "lo0" if sys.platform == "darwin" else "lo")
+    return env
+
+
 def command(pack: Any, directory: Path, processes: int) -> list[str]:
     """The torchrun command line of one run of ``processes`` local ranks."""
-    return [sys.executable, "-m", "torch.distributed.run", "--standalone", "--nproc_per_node", str(processes),
+    return [sys.executable, "-m", "torch.distributed.run", *rendezvous(), "--nproc_per_node", str(processes),
             "-m", RANK_MODULE, "--pack", str(Path(pack.pack_dir).resolve()), "--config", str(directory / "config.json"),
             "--job", str(directory / "job.json"), "--checkpoint", str(Path(pack.checkpoint).resolve()),
             "--relay", str(directory / "progress.json")]
@@ -79,7 +102,7 @@ def launch(pack: Any, job: Any, progress: Progress) -> Path:
         relay, relayed = directory / "progress.json", None
         with (output / DISTRIBUTED_LOG).open("w") as log:
             process = subprocess.Popen(command(pack, directory, trainer.world_size()), stdout=log,
-                                       stderr=subprocess.STDOUT, start_new_session=True)
+                                       stderr=subprocess.STDOUT, start_new_session=True, env=environment())
             try:
                 while process.poll() is None:
                     update = read_relay(relay)

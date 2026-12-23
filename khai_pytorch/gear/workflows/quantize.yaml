@@ -1,0 +1,48 @@
+# Quantize: the model gear up to ONNX, with no deployment target. The checkpoint is scored once (the baseline), then
+# the fit ladder tries the allowed rungs most aggressive first (ModelOpt fake quantization, scored with the task's
+# shared evaluation); the first whose drop on every gated metric stays within max_drop is kept and exported as ONNX
+# (Q/DQ for INT8) with export.json (khai.export.v1). Latency and memory are not measured: a deploy worker builds and
+# times engines from the exported graphs later.
+id: quantize
+version: 1
+title: Quantized ONNX export (model gear, accuracy only)
+description: >-
+  Score the checkpoint, then try the allowed precisions most aggressive first (INT8, mixed precision, FP16); keep the
+  first whose accuracy drop against the baseline stays within max_drop and export it as ONNX with export.json.
+  Calibration reads the calibration role, kept apart from the proxy set the gate scores on. No latency or memory is
+  measured.
+aliases: [quantization, ptq]
+optional_roles: [benchmark]
+settings:
+  actions:
+    type: array
+    items: {type: string, enum: [fp16, int8, mixed_precision, qkd]}
+    minItems: 1
+    uniqueItems: true
+    default: [int8, mixed_precision, fp16]
+    description: "Fit rungs to try, in order: the first that keeps the accuracy within max_drop is exported"
+  max_drop:
+    type: number
+    minimum: 0
+    default: 0.01
+    description: "Largest drop of a gated metric against the baseline, in the metric's units (0.01 = 1 point of mAP)"
+  gate_metrics:
+    type: array
+    items: {type: string, minLength: 1}
+    minItems: 1
+    uniqueItems: true
+    description: "Metrics the gate compares (e.g. per-slice mAP); omit for every metric the KPI names"
+baseline:
+  - {step: evaluate, id: baseline, role: proxy, stop_at_kpi: false}
+round: []
+rounds: 0
+final:
+  - step: fit
+    id: fit
+    of: checkpoint
+    calibrate_on: calibration
+    actions: {$setting: actions}
+    max_drop: {$setting: max_drop}
+    gate_metrics: {$setting: gate_metrics}
+  - {step: export, id: export, of: checkpoint}
+stops: [no_gain, max_rounds]

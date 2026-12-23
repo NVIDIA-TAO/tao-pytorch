@@ -9,8 +9,7 @@ A pack names its component classes and implements ``build_model``::
         inferencer_class = ".scripts.inference:MyInferencer"
         evaluator_class = ".scripts.evaluate:MyEvaluator"       # optional (default: shared scoring)
         trainer_class = ".scripts.train:MyTrainer"
-        gap_analyzer_class = ".scripts.analyze:MyGapAnalyzer"   # optional (default: the task's analyzer)
-        data_enhancer_class = ".scripts.enhance:MyDataEnhancer" # optional (default: no embedding)
+        embedder_class = ".scripts.embed:MyEmbedder"            # optional (default: no embedding)
         exporter_class = ".scripts.export:MyExporter"           # optional (default: no export)
 
         def build_model(self, checkpoint): ...
@@ -25,26 +24,63 @@ work the same for every pack; a pack may still override them directly.
 quantized model on ``build_architecture``'s bare network and keeps how it was quantized in ``quantization``, so every
 operation (evaluate, export ...) runs the quantized model unchanged.
 """
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 import json
 from pathlib import Path
 from typing import Any
 
-from khai_data_services.ops.components.data_enhancer import DataEnhancer
+from khai.op.api import applied_overrides, resolve_override
+from khai.op.api import MiningBatch
 from khai_pytorch.ops.components.data_module import DataModule
+from khai_pytorch.ops.components.embedder import Embedder
 from khai_pytorch.ops.components.evaluator import Evaluator
 from khai_pytorch.ops.components.exporter import Exporter
 from khai_pytorch.ops.components.inferencer import Inferencer
 from khai_pytorch.ops.components.trainer import Trainer
 from khai_pytorch.ops.components.trainer import TrainingJob
-from khai.core.cv.loading import load
-from khai.op import tasks
-from khai.op.components.base import UnsupportedOperation
-from khai.op.components.base import Component
-from khai.op.resolved import NO_VALUES, Resolved
+from khai.core.cv.api import load
+from khai.op.api import UnsupportedOperation
+from khai.op.api import Component
+from khai.op.api import NO_VALUES, Resolved
 from khai_pytorch.ops import quantization
 
-GAP_ANALYZER = "gap_analyzer"
+
+@dataclass(frozen=True)
+class RowSet:
+    """Annotation rows and the image root their files are relative to."""
+
+    rows: Sequence[Mapping[str, Any]]
+    images: str | Path
+
+
+@dataclass(frozen=True)
+class ScoreRequest:
+    """One scoring round of hybrid mining: the failing proxy rows (the failure seeds), the pool rows, the Job's
+    mining policy overrides and the pool sample ids to skip (already trained).
+    """
+
+    seeds: RowSet
+    pool: RowSet
+    policy: Mapping[str, Any]
+    exclude: Iterable[str] = ()
+
+
+SLOTS = ("data_module", "inferencer", "evaluator", "trainer", "embedder", "exporter")
+
+
+def record_overrides(checkpoint: Path, applied: Mapping[str, Any]) -> None:
+    """Add ``applied`` (slot -> {bundle, class}) to a checkpoint dictionary as ``khai_overrides``,
+    written atomically; a checkpoint that is not a dictionary gets ``<name>.overrides.json`` beside it."""
+    import torch  # noqa: PLC0415 - the ops image's framework, loaded only when a checkpoint is written
+
+    state = torch.load(checkpoint, map_location="cpu", weights_only=False)
+    if not isinstance(state, dict):
+        checkpoint.with_name(checkpoint.name + ".overrides.json").write_text(json.dumps(applied, sort_keys=True))
+        return
+    temporary = checkpoint.with_name(checkpoint.name + ".recording")
+    torch.save({**state, "khai_overrides": dict(applied)}, temporary)
+    temporary.replace(checkpoint)
 
 
 class ModelPack:
@@ -57,10 +93,13 @@ class ModelPack:
     inferencer_class = Inferencer
     evaluator_class = Evaluator
     trainer_class = Trainer
-    data_enhancer_class = DataEnhancer
+    embedder_class = Embedder
     exporter_class = Exporter
-    gap_analyzer_class = None  # None: the analyzer registered for the pack's task (the data stack's).
     resolved: Resolved = NO_VALUES  # the decision values of the Job the pack runs in (``flows.run`` sets them)
+    # the slots a code bundle replaces for this Job (``options.overrides``: slot -> {bundle, class}) and the
+    # folder its bundles are staged in (``flows.run`` sets both; ``khai.op.code.resolve_override``)
+    overrides: Mapping[str, Any] = {}
+    inputs_dir: Path | None = None
     quantize_exclude: tuple[str, ...] = ()  # module-name patterns the model is never quantized in (``fnmatch``)
 
     def __init__(self, manifest: Mapping[str, Any], pack_dir: str | Path, config: dict[str, Any]) -> None:
@@ -69,14 +108,27 @@ class ModelPack:
         self.quantization: Mapping[str, Any] | None = None  # how the loaded checkpoint was quantized, if it was
 
     def _component_class(self, name: str) -> type:
-        """The class named by ``<name>_class``: a class, a ``"module:Class"`` name, or None for the task's analyzer."""
+        """The class named by ``<name>_class``: a class or a ``"module:Class"`` name; replaced by the
+        override this Job names for the slot (``overrides``), which must subclass it."""
         cls = getattr(self, f"{name}_class")
-        if cls is None and name == GAP_ANALYZER:
-            return tasks.get(self.manifest["tasks"][0]).gap_analyzer
         if isinstance(cls, str):
             module, attribute = cls.split(":")
-            return load(f"{module}:{attribute}", package=type(self).__module__.rpartition(".")[0])
+            cls = load(f"{module}:{attribute}", package=type(self).__module__.rpartition(".")[0])
+        if name in self.overrides:
+            if self.inputs_dir is None:
+                raise UnsupportedOperation(f"overrides.{name}: the Job staged no bundle")
+            cls = resolve_override(name, cls, self.overrides[name], self.inputs_dir)
         return cls
+
+    @classmethod
+    def slots(cls) -> dict[str, str]:
+        """The pack's slots and the base class an override of each must subclass (``module:Class``),
+        as the describe document publishes them."""
+        found = {}
+        for name in SLOTS:
+            base = getattr(cls, f"{name}_class")
+            found[name] = base if isinstance(base, str) else f"{base.__module__}:{base.__qualname__}"
+        return found
 
     def _component(self, name: str) -> Component:
         """The component ``name`` of this pack, created on first use and kept."""
@@ -88,8 +140,7 @@ class ModelPack:
     inferencer = property(lambda self: self._component("inferencer"))
     evaluator = property(lambda self: self._component("evaluator"))
     trainer = property(lambda self: self._component("trainer"))
-    data_enhancer = property(lambda self: self._component("data_enhancer"))
-    gap_analyzer = property(lambda self: self._component(GAP_ANALYZER))
+    embedder = property(lambda self: self._component("embedder"))
     exporter = property(lambda self: self._component("exporter"))
 
     def build_model(self, checkpoint: str | Path) -> Any:
@@ -122,8 +173,19 @@ class ModelPack:
         return self.inferencer.predict(row, image_root)
 
     def train(self, job: TrainingJob) -> Path:
-        """Fine-tune on ``job.rows``; return the checkpoint written inside ``job.output``."""
-        return self.trainer.fit(job)
+        """Fine-tune on ``job.rows``; return the checkpoint written inside ``job.output``. The overrides
+        the Job applied are recorded in it (``khai_overrides``) when it is a checkpoint dictionary."""
+        checkpoint = self.trainer.fit(job)
+        if self.overrides:
+            record_overrides(Path(checkpoint), applied_overrides(self.overrides))
+        return checkpoint
+
+    def score(self, request: ScoreRequest) -> MiningBatch:
+        """The mining scores of ``request``: the seeds' and the eligible pool rows' embeddings and, when the
+        policy explores, each pool row's prediction evidence. A model that cannot score raises
+        ``UnsupportedOperation``.
+        """
+        raise UnsupportedOperation(f"{self.manifest['id']} does not implement score")
 
     def export(self, output: str | Path) -> list[Path]:
         """Export the loaded model into ``output``; return the exported graph files."""

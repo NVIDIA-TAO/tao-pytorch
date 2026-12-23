@@ -6,7 +6,7 @@ from typing import Annotated
 
 from pydantic import Field
 
-from khai.core.cv.schema.common import Count, Document, Fraction, Positive
+from khai.core.cv.api import Count, Document, Fraction, Positive
 
 HiddenDim = Annotated[Positive, Field(description="Transformer hidden width.")]
 AttentionHeads = Annotated[Positive, Field(description="Transformer attention heads.")]

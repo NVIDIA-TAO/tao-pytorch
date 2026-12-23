@@ -27,6 +27,7 @@ from PIL import Image
 from support import with_job_values
 
 from khai.op import flows
+from khai.op.embeddings import EmbeddingFiles, read_embeddings, read_metadata
 from khai.op.loader import discover, load_entry, load_manifest, merge, model_manifests
 from khai_pytorch.ops.models.dinov3.model import build_encoder
 from khai_pytorch.ops.models.segformer.model import build_network, load_network
@@ -95,14 +96,13 @@ class SegFormerPackTests(unittest.TestCase):
             self.assertEqual(torch.load(checkpoint, weights_only=True)["khai_model"], "segformer")
             _, output = run("predict", checkpoint, **data)
             self.assertEqual(len(json.loads((output / "measurements.json").read_text())), 3)
-            analysis, _ = run("analyze", checkpoint, **data)
-            self.assertIn("miou", analysis["metrics"])
             embedded, output = run("embed", checkpoint, **data)
             self.assertEqual((embedded["embedding_space"], np.load(output / "embeddings.npy").shape),
                              ("segformer.mit_b0.mit-gap.v1", (3, 256)))
-            mined, _ = run("mine", checkpoint, **data, pool={"manifest": manifest, "images": str(root)},
-                           options={"policy": {"top_k": 1, "max_samples": 2, "similarity_threshold": -1}})
-            self.assertEqual(mined["status"], "succeeded")
+            self.assertEqual(sorted(read_embeddings(EmbeddingFiles.inside(output))), ["s0", "s1", "s2"])
+            metadata = read_metadata(EmbeddingFiles.inside(output))   # the khai/embeddings@1 form a dataset keeps too
+            self.assertEqual((embedded["embeddings_metadata"], metadata.source.space, metadata.dim, metadata.count),
+                             ("embeddings.json", "segformer.mit_b0.mit-gap.v1", 256, 3))
 
             pack = open_pack("segformer", self.CONFIG)
             pack.load(checkpoint)
@@ -167,14 +167,10 @@ class EncoderPackTests(unittest.TestCase):
         run = FlowRunner(root, model, config)
         evaluation, _ = run("evaluate", checkpoint, **data)
         self.assertTrue(0 <= evaluation["metrics"]["retrieval_map"] <= 1)
-        analysis, _ = run("analyze", checkpoint, **data)
-        self.assertIn("recall_at_1", analysis["metrics"])
         embedded, output = run("embed", checkpoint, **data)
         self.assertEqual((embedded["embedding_space"], json.loads((output / "sample_ids.json").read_text())),
                          (space, [sid for sid, _ in self.ROWS]))
-        mined, _ = run("mine", checkpoint, **data, pool=data["dataset"],
-                       options={"policy": {"top_k": 1, "max_samples": 2, "similarity_threshold": -1}})
-        self.assertEqual(mined["embedding_space"], space)
+        self.assertEqual(np.load(output / "embeddings.npy").dtype, np.float32)
         trained, output = run("train", checkpoint, training=data["dataset"])
         log = json.loads((output / "training.json").read_text())
         self.assertEqual([entry["epoch"] for entry in log], [1, 2])

@@ -14,7 +14,7 @@ from khai.op import tasks
 from khai.op.components import ScoringContext
 from support import resolved
 
-SCORED = ScoringContext(resolved=resolved())  # the decision values a Job carries (scoring.retrieval)
+SCORED = ScoringContext(resolved=resolved())   # scoring under the Job's decision values
 
 GALLERY = [
     # identity, attributes, accessories, embedding

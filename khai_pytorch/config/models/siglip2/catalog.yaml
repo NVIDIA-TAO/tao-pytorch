@@ -14,9 +14,8 @@ operations:
 - predict
 - evaluate
 - train
-- analyze
 - embed
-- mine
+- score
 - infer
 - export
 entry: pack:SigLIP2Pack
@@ -27,6 +26,7 @@ requirements:
   - transformers
   - PIL
 supports_epochs: true
+epochs_path: train.num_epochs
 # Settings that change only how the work runs, never what is learned or measured: a run keeps its identity
 # (and its results stay comparable) when one of them changes.
 runtime_config:

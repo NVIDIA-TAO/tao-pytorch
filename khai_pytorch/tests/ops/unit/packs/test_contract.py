@@ -30,11 +30,10 @@ from khai.op import tasks
 from khai.op.cli import selfcheck
 from khai.op.components import ScoringContext
 from khai.op.loader import discover, layout_issues, load_manifest
-from khai.op.tasks.common import decode_rle
+from khai.op.tasks.codecs import decode_rle
 from khai.op.tasks.segmentation import referring
-from support import job_values, resolved, with_job_values
-
 from khai_pytorch.ops.plugin import PLUGIN as MODEL_PLUGIN
+from support import job_values, resolved, with_job_values
 
 TEMPLATE = MODEL_PLUGIN.packs_root / "_template"
 
@@ -78,7 +77,7 @@ class ContractTests(unittest.TestCase):
     def test_invalid_manifests_and_duplicate_ids_are_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for change in ({"operations": ["teleport"]}, {"entry": "no-class"}, {"id": "Bad Id"}, {"contract_version": 2}):
+            for change in ({"entry": "no-class"}, {"id": "Bad Id"}, {"contract_version": 2}):
                 pack = root / "bad"
                 shutil.rmtree(pack, ignore_errors=True)
                 shutil.copytree(TEMPLATE, pack)
@@ -91,6 +90,14 @@ class ContractTests(unittest.TestCase):
                 shutil.copytree(TEMPLATE, root / name)
             with self.assertRaisesRegex(ValueError, "Duplicate"):
                 discover(root)
+
+    def test_a_manifest_may_name_an_operation_its_image_declares(self):
+        with tempfile.TemporaryDirectory() as directory:
+            pack = Path(directory) / "new-operation"
+            shutil.copytree(TEMPLATE, pack)
+            manifest = {**load_manifest(TEMPLATE), "operations": ["teleport"]}
+            (pack / "manifest.json").write_text(json.dumps(manifest))
+            self.assertEqual(load_manifest(pack)["operations"], ["teleport"])
 
 
 class ReferringScoringTests(unittest.TestCase):
@@ -119,10 +126,10 @@ class ReferringScoringTests(unittest.TestCase):
                  (target, {"mask": half, "no_target": False}, (False, False, 2, 4, 0.5))]
         for ground, prediction, expected in cases:
             with self.subTest(expected=expected):
-                value = referring.TASK.score(row(ground, image_id=4) if ground is not None else {**row(None), "height": 4, "width": 4}, prediction)
+                value = tasks.get("segmentation.referring.v1").score(row(ground, image_id=4) if ground is not None else {**row(None), "height": 4, "width": 4}, prediction)
                 self.assertEqual((value["gt_nt"], value["pred_nt"], value["I"], value["U"], value["cIoU"]), expected)
         with self.assertRaisesRegex(ValueError, "resolution"):
-            referring.TASK.score(row(target), {"mask": np.ones((2, 2), bool), "no_target": False})
+            tasks.get("segmentation.referring.v1").score(row(target), {"mask": np.ones((2, 2), bool), "no_target": False})
 
 
 class DetectionTests(unittest.TestCase):
@@ -179,9 +186,6 @@ class RunnerTests(unittest.TestCase):
         self.data = self.root / "data.jsonl"
         rows = [{**row(mask, i), "embedding": [1.0, i / 10], "embedding_space": "fixture.v1"} for i in range(3)]
         self.data.write_text("".join(json.dumps(r) + "\n" for r in rows))
-        self.pool = self.root / "pool.jsonl"
-        pool = [{**row(mask, 10 + i), "embedding": vector, "embedding_space": "fixture.v1"} for i, vector in enumerate([[1, 0], [0, 1]])]
-        self.pool.write_text("".join(json.dumps(r) + "\n" for r in pool))
         self.checkpoint = self.root / "initial.pth"
         torch.save({"score": torch.zeros(1)}, self.checkpoint)
 
@@ -203,7 +207,7 @@ class RunnerTests(unittest.TestCase):
         path.write_text(json.dumps(JobRequest.check(request, "job")))
         return subprocess.run([sys.executable, "-m", "khai.op.cli", "run", "--job", str(path),
                                "--inputs", str(self.root), "--outputs", str(self.root / operation)],
-                              capture_output=True, text=True)
+                              capture_output=True, text=True, check=False)
 
     def job_error(self, operation, **extra):
         """The message of the error a failed Job writes into its ``result.json``."""
@@ -227,23 +231,9 @@ class RunnerTests(unittest.TestCase):
         trained_score = torch.load(self.root / "train" / result["checkpoint"], weights_only=True)["score"].item()
         self.assertGreater(trained_score, 0)  # SGD moved the placeholder parameter toward its target.
 
-    def test_khai_op_runs_analyze_mine_and_pseudo_label(self):
+    def test_khai_op_refuses_an_operation_the_pack_does_not_declare(self):
+        """The template declares no ``embed``: it has no ``embed_one`` yet."""
         dataset = {"dataset": {"manifest": str(self.data), "images": str(self.root)}}
-        analyzed = self.job("analyze", **dataset)
-        self.assertEqual(analyzed.returncode, 0, analyzed.stderr)
-        report = json.loads((self.root / "analyze/gap_report.json").read_text())
-        self.assertEqual((report["bad_sample_count"], report["failures"][0]["kind"]), (3, "referring.false_absence"))
-        policy = {"top_k": 1, "max_samples": 5, "similarity_threshold": 0.5, "embedding_space": "fixture.v1"}
-        mined = self.job("mine", **dataset, pool={"manifest": str(self.pool), "images": str(self.root)},
-                         options={"policy": policy, "exclude": []})
-        self.assertEqual(mined.returncode, 0, mined.stderr)
-        selected = [json.loads(line) for line in (self.root / "mine/selected.jsonl").read_text().splitlines()]
-        self.assertEqual([r["image_id"] for r in selected], [10])  # Only [1, 0] is near the failing queries.
-        self.assertIn("requires options.policy", self.job_error("mine", **dataset, pool={"manifest": str(self.pool), "images": str(self.root)}))
-        labeled = self.job("pseudo_label", **dataset)
-        self.assertEqual(labeled.returncode, 0, labeled.stderr)
-        rows = [json.loads(line) for line in (self.root / "pseudo_label/labeled.jsonl").read_text().splitlines()]
-        self.assertEqual([r["grounding"]["regions"] for r in rows], [[], [], []])  # Template predicts no target.
         self.assertIn("does not declare operation embed", self.job_error("embed", **dataset))
 
     def test_khai_op_runs_a_copied_packs_scripts_by_folder(self):
@@ -253,7 +243,8 @@ class RunnerTests(unittest.TestCase):
                   "--values", str(values)]
         for command, extra in (("evaluate", []), ("train", ["--epochs", "2"]), ("inference", [])):
             completed = subprocess.run([sys.executable, "-m", "khai.op.cli", command, *common, *extra,
-                                        "--output", str(self.root / f"cli-{command}")], capture_output=True, text=True)
+                                        "--output", str(self.root / f"cli-{command}")],
+                                       capture_output=True, text=True, check=False)
             self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertEqual(json.loads((self.root / "cli-evaluate/result.json").read_text())["metrics"], {"mean_expression_iou": 0.0})
         predictions = [json.loads(line) for line in (self.root / "cli-inference/predictions.jsonl").read_text().splitlines()]

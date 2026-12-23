@@ -685,7 +685,7 @@ class TransformerDecoder(nn.Module):
                     num_nan = output.isnan().sum().item()
                     num_inf = output.isinf().sum().item()
                     print(f"num_nan {num_nan}, num_inf {num_inf}")
-                except Exception as e:
+                except RuntimeError as e:
                     print(e)
 
             # iter update

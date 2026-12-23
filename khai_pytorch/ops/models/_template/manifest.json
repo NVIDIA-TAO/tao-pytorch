@@ -14,9 +14,6 @@
     "predict",
     "evaluate",
     "train",
-    "analyze",
-    "mine",
-    "pseudo_label",
     "infer",
     "export"
   ],
@@ -30,6 +27,7 @@
     ]
   },
   "supports_epochs": true,
+  "epochs_path": "epochs",
   "defaults": {
     "device": "cpu",
     "epochs": 1,

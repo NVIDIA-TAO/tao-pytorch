@@ -1,0 +1,28 @@
+{
+  "defaults": {
+    "timed_runs": 100,
+    "warmup_runs": 10
+  },
+  "schema": {
+    "additionalProperties": false,
+    "description": "Timing on the operation container's GPU: untimed warm-up runs, then the average of the timed runs.",
+    "properties": {
+      "timed_runs": {
+        "minimum": 1,
+        "title": "Timed Runs",
+        "type": "integer"
+      },
+      "warmup_runs": {
+        "minimum": 1,
+        "title": "Warmup Runs",
+        "type": "integer"
+      }
+    },
+    "required": [
+      "warmup_runs",
+      "timed_runs"
+    ],
+    "title": "LocalGpu",
+    "type": "object"
+  }
+}

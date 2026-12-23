@@ -17,7 +17,7 @@ from torchvision import transforms
 
 from khai_pytorch.ops.components.data_module import DataModule
 from khai_pytorch.ops.models.segformer.model import class_ids
-from khai.op.tasks.common import load_array
+from khai.op.api import load_array
 
 # Training labels hold output channels; every pixel outside the class vocabulary (the dataset's
 # ignore value included) becomes this index, whatever ``task_options.ignore_index`` is.

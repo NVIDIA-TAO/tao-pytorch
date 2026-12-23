@@ -4,9 +4,9 @@
 from pathlib import Path
 from typing import Any
 
-from khai.core.cv.vocab import Operation
+from khai.op.api import MiningBatch
 
-from khai_pytorch.ops.pack import ModelPack
+from khai_pytorch.ops.names import StackOperation
 from khai_pytorch.ops.models.siglip2.utils.experiment import (
     architecture,
     build_architecture,
@@ -14,6 +14,7 @@ from khai_pytorch.ops.models.siglip2.utils.experiment import (
     execution_device,
     validate_experiment,
 )
+from khai_pytorch.ops.pack import ModelPack, ScoreRequest
 
 
 class SigLIP2Pack(ModelPack):
@@ -23,14 +24,14 @@ class SigLIP2Pack(ModelPack):
     inferencer_class = "khai_pytorch.ops.models.siglip2.scripts.inference:SigLIP2Inferencer"
     evaluator_class = "khai_pytorch.ops.models.siglip2.scripts.evaluate:SigLIP2Evaluator"
     trainer_class = "khai_pytorch.ops.models.siglip2.scripts.train:SigLIP2Trainer"
-    data_enhancer_class = "khai_pytorch.ops.models.siglip2.scripts.enhance:SigLIP2DataEnhancer"
+    embedder_class = "khai_pytorch.ops.models.siglip2.scripts.embed:SigLIP2Embedder"
     exporter_class = "khai_pytorch.ops.models.siglip2.scripts.export:SigLIP2Exporter"
     device = None
     quantize_exclude = ("*text_model*",)  # INT8 quantizes the image tower; text queries stay in floating point
 
     def prepare(self, operation: str) -> None:
         """Export loads the weights straight onto its own device (``export.on_cpu`` / ``export.gpu_id``)."""
-        if operation == Operation.EXPORT:
+        if operation == StackOperation.EXPORT:
             options = self.config["export"]
             self.config["device"] = "cpu" if options["on_cpu"] else f"cuda:{options['gpu_id']}"
 
@@ -44,6 +45,10 @@ class SigLIP2Pack(ModelPack):
         """The dual encoder without trained weights, on the execution device (a quantized checkpoint fills it)."""
         self.device = execution_device(self.config)
         return build_architecture(self.config)
+
+    def score(self, request: ScoreRequest) -> MiningBatch:
+        """The embedder's hybrid mining scores (``SigLIP2Embedder.score``)."""
+        return self.embedder.score(request)
 
     def selfcheck(self) -> dict[str, Any]:
         """Check config, architecture and processors without allocating model weights."""

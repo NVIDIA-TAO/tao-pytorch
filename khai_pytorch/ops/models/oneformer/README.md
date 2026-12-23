@@ -34,8 +34,7 @@ compiled deformable-attention kernel or NATTEN.
 | `scripts/inference.py` | `OneFormerInferencer`: mask logits → padded size → crop → original size, class × mask probabilities, argmax, channel → class id; CLI |
 | `scripts/evaluate.py` | `OneFormerEvaluator`: shared semantic scoring; CLI |
 | `scripts/train.py` | `OneFormerTrainer`: TAO losses and parameter groups, gradient clipping and WarmupPoly schedule; CLI |
-| `scripts/analyze.py` | `OneFormerGapAnalyzer`: shared low-IoU failure analysis; CLI |
-| `scripts/enhance.py` | `OneFormerDataEnhancer`: pooled Swin `res5` features (`oneformer.swin-<dim>.res5-gap.v1`), mining; CLI |
+| `scripts/embed.py` | `OneFormerEmbedder`: pooled Swin `res5` features (`oneformer.swin-<dim>.res5-gap.v1`) for mining; CLI |
 | `scripts/setup.py` | Downloads a SHI Labs release, writes `model.pth`, `config.json` and the tokenizer folder |
 | `pack.py` | `OneFormerPack`: components, seeding, full-float32 GPU math, tokenizer selfcheck |
 | `config/models/oneformer/catalog.yaml` | Identity, operations and requirements; defaults and schema are in `config/models/oneformer/` |

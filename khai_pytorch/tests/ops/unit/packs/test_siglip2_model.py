@@ -192,7 +192,7 @@ def test_release_records_come_from_core():
 @pytest.mark.parametrize("change", [
     {"num_epochs": 0}, {"num_gpus": True}, {"grad_clip_norm": -1},
     {"optim": {"vision_lr": float("nan")}}, {"optim": {"betas": [0.9, 1.0]}},
-    {"loss_type": "unsupported"}, {"pa_loss_weight": 1},
+    {"loss_type": "unsupported"},
 ])
 def test_training_config_rejects_invalid_values(model_id, change):
     """Core-owned constraints reject invalid current fields before either worker loads weights."""

@@ -3,7 +3,6 @@
 device: cuda
 seed: 1234
 task_options: {}
-gap_options: {}
 model:
   backbone: mit_b0
   embed_dim: 256

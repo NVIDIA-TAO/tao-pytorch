@@ -14,21 +14,21 @@ try:
     import onnxruntime
 except ImportError:
     onnxruntime = None
+import numpy as np
 import pytest
 import torch
 from khai.core.cv.config import load_model
-from siglip2_support import SIGLIP2_PACK_DIR, single_thread, staged_model  # noqa: F401
-
-from khai_pytorch.ops.components.trainer import TrainingJob
-from khai.op.progress import active
 from khai.op.loader import load_manifest
+from khai.op.postprocess import apply_postprocess
+from khai.op.progress import active
+from khai_pytorch.ops.components.trainer import TrainingJob
+from khai_pytorch.ops.lightning import launch as launch_script
 from khai_pytorch.ops.models.siglip2.model.loss import PairMetadata
 from khai_pytorch.ops.models.siglip2.model.objective import Features, contrastive_loss
 from khai_pytorch.ops.models.siglip2.pack import SigLIP2Pack
-from khai_pytorch.ops.models.siglip2.scripts import export as export_script
 from khai_pytorch.ops.models.siglip2.scripts.experiment import main as experiment_main
 from khai_pytorch.ops.models.siglip2.scripts.export import CombinedExport, export_onnx
-from khai_pytorch.ops.lightning import launch as launch_script
+from khai_pytorch.ops.models.siglip2.scripts.inference import SigLIP2Inferencer
 from khai_pytorch.ops.models.siglip2.utils.experiment import validate_experiment
 from khai_pytorch.ops.models.siglip2.utils.lora import LoRALinear
 from khai_pytorch.ops.models.siglip2.utils.training_state import (
@@ -36,6 +36,7 @@ from khai_pytorch.ops.models.siglip2.utils.training_state import (
     TrainingState,
     check_compatible,
 )
+from siglip2_support import SIGLIP2_PACK_DIR, single_thread, staged_model  # noqa: F401
 
 
 def experiment_config(staged):
@@ -175,16 +176,8 @@ def test_lora_training_checkpoint_merges_and_reloads(staged_model, tmp_path):
 
 
 @pytest.mark.integration
-def test_two_cpu_ranks_train_uneven_global_batch(staged_model, tmp_path, monkeypatch):
+def test_two_cpu_ranks_train_uneven_global_batch(staged_model, tmp_path):
     """The real torchrun entry point completes Gloo training and publishes one portable checkpoint."""
-    command, declared = launch_script.command, Path(__file__).resolve().parents[2] / 'declared.py'
-
-    def declared_ranks(*args):  # base siglip2 is not built into khai: the ranks declare this repository's models
-        line = command(*args)
-        line[line.index(launch_script.RANK_MODULE) - 1] = str(declared)   # in place of -m
-        return line
-
-    monkeypatch.setattr(launch_script, 'command', declared_ranks)
     config = experiment_config(staged_model)
     config['train'].update(num_gpus=2, gpu_ids=[0, 1], num_epochs=1)
     rows = []
@@ -363,7 +356,10 @@ def test_step_checkpoints_and_frozen_tower_survive_validation(staged_model, tmp_
         Image.new('RGB', (8, 8), 'red').save(tmp_path / f'{index}.png')
         rows.append({'file_name': f'{index}.png', 'caption': 'red shirt'})
     manifest = tmp_path / 'validation.jsonl'
-    manifest.write_text(''.join(json.dumps(row) + '\n' for row in rows))
+    validation = [
+        {"file_name": row["file_name"], "role": "gallery"} for row in rows
+    ] + [{**row, "role": "query"} for row in rows]
+    manifest.write_text(''.join(json.dumps(row) + '\n' for row in validation))
     validate = pack.trainer._validate
     calls = []
 
@@ -391,8 +387,10 @@ def test_distributed_loss_gradients_match_single_process(tmp_path):
     """Real uneven DDP batches agree with independent full-batch/weighted-local derivatives."""
     result_path = tmp_path / 'gradient-cases.json'
     script = Path(__file__).resolve().parents[2] / 'siglip2_distributed.py'
-    result = subprocess.run([sys.executable, '-m', 'torch.distributed.run', '--standalone', '--nproc_per_node=2',
-                             str(script), str(result_path)], capture_output=True, text=True, timeout=120, check=False)
+    result = subprocess.run([sys.executable, '-m', 'torch.distributed.run', *launch_script.rendezvous(),
+                             '--nproc_per_node=2',
+                             str(script), str(result_path)], capture_output=True, text=True, timeout=120, check=False,
+                            env=launch_script.environment())
     assert result.returncode == 0, result.stdout + result.stderr
     assert len(json.loads(result_path.read_text())) == 8
 
@@ -416,19 +414,6 @@ def test_cpu_export_is_selected_before_loading_weights(staged_model, tmp_path, c
         assert len(paths) == 1 and Path(paths[0]).is_file()
         with pytest.raises(FileExistsError, match='already exists'):
             experiment_main(args)
-
-
-def test_failed_engine_build_removes_partial_output(tmp_path, monkeypatch):
-    """A failing subprocess cannot leave an engine that looks like a successful build."""
-    destination = tmp_path / 'model.engine'
-    config = load_model('siglip2', {'gen_trt_engine': {'trt_engine': str(destination)}})
-    command = [sys.executable, '-c', 'from pathlib import Path; import sys; Path(sys.argv[1]).write_bytes(b"partial"); sys.exit(1)',
-               str(destination)]
-    monkeypatch.setattr(export_script.shutil, 'which', lambda name: sys.executable)
-    monkeypatch.setattr(export_script, 'engine_command', lambda config, executable: command)
-    with pytest.raises(subprocess.CalledProcessError):
-        export_script.generate_engine(config)
-    assert not destination.exists()
 
 
 def test_topk_keeps_better_same_name_checkpoint(tmp_path):
@@ -496,3 +481,32 @@ def test_two_gpu_bf16_ranks_train_with_rank_zero_tracking(staged_model, tmp_path
     assert (output / 'resume.ckpt').is_file() and len(list(output.glob('tracking/wandb/offline-run-*'))) == 1
     assert any(update.metrics and update.epoch == 2 for update in updates)   # rank zero's relayed progress
     assert 'NCCL' in (output / 'distributed.log').read_text() or 'nccl' in (output / 'distributed.log').read_text()
+
+
+def test_export_postprocess_decodes_like_the_inferencer(staged_model, tmp_path):
+    """``export.json``'s postprocess entry decodes the graph output into the prediction
+    ``Inferencer.postprocess`` makes — the same field, the same values, no model code."""
+    config = experiment_config(staged_model)
+    config['export'].update(on_cpu=True, input_height=8, input_width=8)
+    pack = SigLIP2Pack(load_manifest(SIGLIP2_PACK_DIR), SIGLIP2_PACK_DIR, config)
+    pack.load(staged_model.checkpoint)
+    if staged_model.model.config.model_type == 'siglip2':
+        pytest.skip('NaFlex exports no ONNX graph')
+    export_onnx(pack, tmp_path / 'onnx')
+    metadata = json.loads((tmp_path / 'onnx' / 'export.json').read_text())
+    [graph] = metadata['graphs']
+    [entry] = graph['postprocess']
+    assert entry == {'output': {'embedding': 'image_embedding'},
+                     'carries': pack.manifest['tasks'][0], 'decode': 'in_graph'}
+
+    session = onnxruntime.InferenceSession(str(tmp_path / 'onnx' / graph['file']['path']),
+                                           providers=['CPUExecutionProvider'])
+    image = torch.randn(1, 3, 8, 8)
+    tokens = torch.zeros(1, 8, dtype=torch.long)
+    outputs = dict(zip([o.name for o in session.get_outputs()],
+                       session.run(None, {'image': image.numpy(), 'input_ids': tokens.numpy(),
+                                          'attention_mask': torch.ones_like(tokens).numpy()})))
+    fields = apply_postprocess(graph['postprocess'], {name: value[0] for name, value in outputs.items()})
+    with torch.no_grad():
+        expected = SigLIP2Inferencer.postprocess(SimpleNamespace(), pack.model.encode_image({"pixel_values": image}), {}, {})
+    np.testing.assert_allclose(fields['embedding'], expected['embedding'], rtol=1e-5, atol=1e-6)

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The quantize interface every quantize method implements, and the Job run they share.
 
-``QuantizeMethod.run`` checks the request (``khai.core.cv.schema.components.QuantizeRequest``), loads the bound model's
+``QuantizeMethod.run`` checks the request (``khai_pytorch.contracts.QuantizeRequest``), loads the bound model's
 checkpoint, writes the calibration dataset (INT8 / FP8) into the Job's workspace, lets the method change the loaded
 model in place (``quantize``), saves it as a quantized checkpoint (``khai_pytorch.ops.quantization``) and returns the
 ``Quantized`` result. A method only says how it quantizes.
@@ -11,13 +11,14 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, ClassVar
 
-from khai.core.cv.schema.components import Quantized, QuantizeRequest
-from khai.core.cv.schema.packs import OutputFile
-from khai.core.cv.vocab import ArtifactSchema, Module, QuantizedPrecision
-from khai.op.registry import Method
+from khai.core.cv.api import OutputFile
+from khai.core.cv.api import ArtifactSchema, QuantizedPrecision
+from khai.op.api import Method
 
+from khai_pytorch.contracts import Quantized, QuantizeRequest
 from khai_pytorch.ops import quantization as checkpoints
 from khai_pytorch.ops.methods.packs import DatasetRequest, Samples, open_pack, samples
+from khai_pytorch.ops.modules import Module
 from khai_pytorch.ops.pack import ModelPack
 
 CALIBRATION_DIRECTORY = "calibration"
@@ -39,6 +40,7 @@ class QuantizeMethod(Method):
     """
 
     module = Module.QUANTIZE
+    operations = ("quantize",)
     precision: ClassVar[QuantizedPrecision]
 
     def run(self, request: Mapping[str, Any], context: Any) -> dict[str, Any]:

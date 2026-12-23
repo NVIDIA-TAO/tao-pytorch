@@ -22,7 +22,7 @@ from torch import distributed
 from torch.utils.data import DataLoader
 
 from khai_pytorch.ops.components.trainer import Trainer
-from khai.op.components.data import read_rows
+from khai.op.api import read_rows
 from khai_pytorch.ops.components.trainer import TrainingJob
 from khai_pytorch.ops.lightning.data import process_rank
 from khai_pytorch.ops.scripts import operation_cli

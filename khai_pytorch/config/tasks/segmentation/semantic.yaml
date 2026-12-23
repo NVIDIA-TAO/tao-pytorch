@@ -1,0 +1,51 @@
+# Semantic segmentation: the task contract (schema: khai.core.cv.schema.tasks.TaskProfile). Scoring: khai.op/tasks/segmentation/semantic/
+id: segmentation.semantic.v1
+category: segmentation
+title: Semantic segmentation
+description: Assign one class to each image pixel.
+annotation:
+  data_format: semantic.class-mask
+  description: Integer class-ID mask aligned with the image, with an explicit class vocabulary (options.class_ids) and ignore
+    policy (options.ignore_index).
+  prediction: '{"mask": int array (H, W) of class ids at original resolution}'
+  row_schema:
+    type: object
+    required: [file_name, target]
+    properties:
+      sample_id: {type: string}
+      image_id: {type: [integer, string]}
+      file_name: {type: string}
+      target:
+        anyOf:
+        - type: object
+          required: [path]
+          properties:
+            path: {type: string}
+          additionalProperties: false
+        - {type: array, minItems: 1}
+metrics:
+- id: miou
+  description: Mean over evaluated classes of dataset IoU (sum of intersections / sum of unions); classes absent from both
+    target and prediction are excluded.
+  direction: maximize
+  unit: fraction
+  aggregation: dataset per-class IoU, then unweighted class mean
+  bounds: [0, 1]
+- id: pixel_accuracy
+  description: Correct non-ignored pixels / non-ignored pixels.
+  direction: maximize
+  unit: fraction
+  aggregation: dataset pixel counts
+  bounds: [0, 1]
+protocol: khai-semantic-miou.v1
+options_schema:
+  type: object
+  required: [class_ids]
+  additionalProperties: false
+  properties:
+    class_ids:
+      type: array
+      items: {type: integer}
+      minItems: 1
+      uniqueItems: true
+    ignore_index: {type: integer, default: 255}

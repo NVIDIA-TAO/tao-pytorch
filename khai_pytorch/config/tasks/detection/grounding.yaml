@@ -1,0 +1,58 @@
+# Phrase-grounded box detection: the task contract (schema: khai.core.cv.schema.tasks.TaskProfile). Scoring: khai.op/tasks/detection/grounding/
+id: detection.grounding.v1
+category: detection
+title: Phrase-grounded box detection
+description: Box the object(s) a natural-language expression refers to, or decide that nothing matches.
+annotation:
+  data_format: grounding.boxes
+  description: 'One row per expression: the expression and its referred regions as xyxy boxes (grounding.regions[].bbox);
+    an empty region list means no target.'
+  prediction: '{"boxes": [{"box": [x0, y0, x1, y1], "score": 0..1}], "no_target": bool}'
+  row_schema:
+    type: object
+    required: [file_name, grounding]
+    properties:
+      file_name: {type: string}
+      grounding:
+        type: object
+        required: [expression, regions]
+        properties:
+          expression: {type: string, minLength: 1}
+          regions:
+            type: array
+            items:
+              type: object
+              required: [bbox]
+              properties:
+                bbox:
+                  type: array
+                  items: {type: number}
+                  minItems: 4
+                  maxItems: 4
+metrics:
+- id: accuracy_50
+  description: Expressions whose top-scoring box hits a referred region at IoU >= 0.5, or whose no-target decision is correct.
+  direction: maximize
+  unit: fraction
+  aggregation: mean over expressions
+  bounds: [0, 1]
+- id: grounding_map_50
+  description: Class-agnostic COCO AP at IoU 0.50 over all predicted boxes.
+  direction: maximize
+  unit: fraction
+  aggregation: dataset precision-recall
+  bounds: [0, 1]
+- id: target_accuracy
+  description: Expressions with a target that are predicted to have one.
+  direction: maximize
+  unit: fraction
+  aggregation: mean over expressions with targets
+  bounds: [0, 1]
+- id: no_target_accuracy
+  description: Expressions without a target that are predicted to have none.
+  direction: maximize
+  unit: fraction
+  aggregation: mean over expressions without targets
+  bounds: [0, 1]
+protocol: khai-grounding-acc50.v1
+protocol_params: {accuracy_iou: 0.5}

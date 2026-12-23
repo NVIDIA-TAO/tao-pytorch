@@ -1,0 +1,56 @@
+# Panoptic segmentation: the task contract (schema: khai.core.cv.schema.tasks.TaskProfile). Scoring: khai.op/tasks/segmentation/panoptic/
+id: segmentation.panoptic.v1
+category: segmentation
+title: Panoptic segmentation
+description: Assign every pixel a class; separate countable things into instances while stuff stays one region per class.
+annotation:
+  data_format: panoptic.segments
+  description: A segment-id raster plus per-segment class_id, isthing and optional iscrowd; options.void_id marks unlabeled
+    pixels. Segment ids must uniquely cover every non-void pixel.
+  prediction: '{"map": int array (H, W) of segment ids, "segments": [{"id", "class_id", "isthing"}]}'
+  row_schema:
+    type: object
+    required: [file_name, target]
+    properties:
+      file_name: {type: string}
+      target:
+        type: object
+        required: [map, segments]
+        properties:
+          map: {}
+          segments:
+            type: array
+            items:
+              type: object
+              required: [id, class_id, isthing]
+              properties:
+                id: {type: integer}
+                class_id: {type: [integer, string]}
+                isthing: {type: boolean}
+                iscrowd: {type: boolean}
+metrics:
+- id: pq
+  description: 'Panoptic quality: per class, summed matched IoU / (TP + FP/2 + FN/2); mean over classes with any segment.'
+  direction: maximize
+  unit: fraction
+  aggregation: dataset per-class counts, then class mean
+  bounds: [0, 1]
+- id: sq
+  description: 'Segmentation quality: mean matched IoU per class (0 when a class has no match); class mean.'
+  direction: maximize
+  unit: fraction
+  aggregation: dataset per-class counts, then class mean
+  bounds: [0, 1]
+- id: rq
+  description: 'Recognition quality: TP / (TP + FP/2 + FN/2) per class; class mean.'
+  direction: maximize
+  unit: fraction
+  aggregation: dataset per-class counts, then class mean
+  bounds: [0, 1]
+protocol: khai-panoptic-pq.v1
+protocol_params: {match_iou: 0.5, max_ignored_share: 0.5}
+options_schema:
+  type: object
+  additionalProperties: false
+  properties:
+    void_id: {type: integer, default: 0}

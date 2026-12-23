@@ -1,0 +1,59 @@
+# Compress: the model-gear workflow. The checkpoint the revision starts from (the user's model, or the
+# teacher a data-gear revision improved) is the teacher; the plan adds this revision when the KPI holds and a
+# deployment limit does not.
+id: compress
+version: 1
+title: Deployable student (model gear)
+description: >-
+  The teacher goes through the fit ladder (FP16, INT8, mixed precision, QKD); if that meets every limit the project
+  ends. Otherwise the NAS controller proposes students, each profiled on the target before training, briefly
+  distilled and scored; the best is distilled in full and goes through the same ladder.
+settings:
+  deployment: {$type: deployment, description: "Where the deployable model runs (the request's deployment block); latency / memory limits are KPI guards"}
+  search_space:
+    type: object
+    additionalProperties: false
+    required: [method]
+    properties:
+      method:
+        type: string
+        enum: [catalog, weight_sharing, agentic]
+        description: "How the NAS controller finds student candidates (SDD Model Gear); a pack enables the ones it\nimplements."
+      candidates:
+        type: array
+        items: {type: string, minLength: 1}
+      options:
+        type: object
+        additionalProperties: true
+      experimental:
+        type: boolean
+    default: {method: catalog}
+    description: "catalog (pretrained variants, the default); weight_sharing and agentic need experimental: true"
+  search_rounds: {type: integer, minimum: 1, maximum: 10, default: 3, description: "Maximum NAS controller rounds"}
+  candidates: {type: integer, minimum: 1, maximum: 16, default: 4, description: "Students proposed per round"}
+  strategy: {type: string, enum: [rule, astra_enhanced, astra_direct], default: rule, description: "NAS controller strategy (ablation axis)"}
+  patience: {type: integer, minimum: 1, default: 1, description: "Rounds without a better Pareto front before stopping"}
+  distill_epochs: {type: integer, minimum: 1, description: "Epochs of the full distillation; omit to use the model default"}
+  qkd: {type: boolean, default: false, description: "Default answer of the student_precision decision point"}
+required_settings: [deployment]
+gate:
+  - {step: fit, id: compress_teacher, of: checkpoint, deployment: {$setting: deployment}}
+baseline:
+  - {step: evaluate, id: teacher_eval, role: proxy, stop_at_kpi: false}
+round:
+  - {step: search_student, id: propose, space: {$setting: search_space}, candidates: {$setting: candidates}, strategy: {$setting: strategy}}
+  - {step: measure_students, deployment: {$setting: deployment}}
+  - {step: distill, id: short, mode: short, qkd: {$setting: qkd}}
+  - {step: student_eval, id: score, deployment: {$setting: deployment}}
+  - {step: keep_pareto, id: pareto, patience: {$setting: patience}}
+rounds: {$setting: search_rounds}
+final:
+  - {step: distill, id: full, of: student, mode: full, epochs: {$setting: distill_epochs}, qkd: {$setting: qkd}}
+  - {step: fit, id: fit_student, of: student, deployment: {$setting: deployment}}
+  - {step: export, id: export_student, of: student}
+  - {step: compile, deployment: {$setting: deployment}}
+  - {step: student_eval, id: final_eval, of: student, deployment: {$setting: deployment}}
+stops: [target_met, no_gain, max_rounds]
+# The stage result: the decision of this image that says which model the run delivers (the bound one
+# when the gate holds, else the fitted student), run once when the run has ended.
+result: model.result

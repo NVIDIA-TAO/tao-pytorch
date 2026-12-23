@@ -14,8 +14,8 @@ import sys
 
 from huggingface_hub import snapshot_download
 
-from khai.op.loader import load_manifest
-from khai.op.cli import selfcheck
+from khai.op.api import load_manifest
+from khai.op.api import selfcheck
 
 PACK = Path(__file__).resolve().parents[1]
 

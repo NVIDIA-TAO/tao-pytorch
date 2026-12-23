@@ -1,0 +1,115 @@
+{
+ "layouts": [
+  {
+   "component": "data.route.layout",
+   "input": {
+    "options": {
+     "policy": {
+      "embedding_space": "space.v1",
+      "max_samples": 100,
+      "similarity_threshold": 0.0,
+      "top_k": 5
+     },
+     "routed_kinds": null
+    },
+    "schema_version": 1,
+    "state": {
+     "binding": {
+      "config": {},
+      "failure_kinds": [
+       "miss",
+       "false_alarm"
+      ],
+      "supports_epochs": true
+     },
+     "datasets": {
+      "benchmark": {
+       "uri": "file:///benchmark"
+      },
+      "mining_pool": {
+       "uri": "file:///mining_pool"
+      },
+      "proxy": {
+       "uri": "file:///proxy"
+      }
+     },
+     "defaults": {
+      "methods": {
+       "mining": {
+        "default": "knn_embedding"
+       }
+      }
+     }
+    },
+    "step_id": "i2_route"
+   },
+   "state": {
+    "iteration_settings": {
+     "slot": "iteration_settings",
+     "step": "i2_route_settings"
+    }
+   }
+  },
+  {
+   "component": "data.mine.layout",
+   "input": {
+    "options": {
+     "heldout": [
+      "benchmark"
+     ],
+     "policy": {
+      "embedding_space": "space.v1",
+      "max_samples": 100,
+      "similarity_threshold": 0.0,
+      "top_k": 5
+     },
+     "pool": "mining_pool",
+     "query": "proxy"
+    },
+    "schema_version": 1,
+    "state": {
+     "binding": {
+      "config": {},
+      "failure_kinds": [
+       "miss",
+       "false_alarm"
+      ],
+      "supports_epochs": true
+     },
+     "datasets": {
+      "benchmark": {
+       "uri": "file:///benchmark"
+      },
+      "mining_pool": {
+       "uri": "file:///mining_pool"
+      },
+      "proxy": {
+       "uri": "file:///proxy"
+      }
+     },
+     "defaults": {
+      "methods": {
+       "mining": {
+        "default": "knn_embedding"
+       }
+      }
+     },
+     "iteration_settings": {
+      "slot": "iteration_settings",
+      "step": "i2_route_settings"
+     }
+    },
+    "step_id": "i2_select"
+   },
+   "state": {
+    "selection_source": {
+     "slot": "accumulated_selection",
+     "step": "i2_select_accumulate"
+    }
+   }
+  }
+ ],
+ "recorded_from": {
+  "tao-data-services": "bac204773274f18a6f0a492d756c6bf39012b53e"
+ }
+}

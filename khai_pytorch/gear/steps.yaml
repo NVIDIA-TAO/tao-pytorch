@@ -1,0 +1,582 @@
+# The gear's step types (khai.cv.step-type declarations): each entry is a step type's
+# kind, operation, summary, options, roles, needs/gives and how it becomes Jobs: a build list,
+# or layout, the decision of gear/decisions/layout whose decide Job returns the list. The host
+# installs them from this image's describe document (capabilities.gears). An option with a
+# closed set of values is text with choices; one with a structure carries its JSON Schema.
+checkpoint_measure:
+  gear: null
+  kind: checkpoint-measurer
+  typical_seconds: 120
+  operation: measure
+  summary: Time a checkpoint on the model worker; compiled engines use check_deployment instead.
+  options:
+    of:
+      type: slot
+      choices: [checkpoint, candidate, student]
+      default: checkpoint
+    role:
+      type: role
+      default: proxy
+    deployment:
+      type: deployment
+      configurable: true
+      required: true
+  roles: [role]
+  needs: ['{of}']
+  build:
+  - when:
+      $state: kpi
+      path: [guards]
+    component: checkpoint.measure
+    request:
+      schema_version: 1
+      method: {name: local_gpu}
+      model: {$binding: model}
+      pack: {$binding: pack}
+      config: {$binding: config}
+      checkpoint:
+        $slot: {$option: of}
+      dataset:
+        $dataset: {$option: role}
+      dataset_role: {$option: role}
+      deployment: {$option: deployment}
+      guards:
+        $state: kpi
+        path: [guards]
+    stop_if:
+    - path: [holds]
+      equals: true
+      cause: deployment_met
+  - when:
+      $not:
+        $state: kpi
+        path: [guards]
+    component: checkpoint.measure
+    request:
+      schema_version: 1
+      method: {name: local_gpu}
+      model: {$binding: model}
+      pack: {$binding: pack}
+      config: {$binding: config}
+      checkpoint:
+        $slot: {$option: of}
+      dataset:
+        $dataset: {$option: role}
+      dataset_role: {$option: role}
+      deployment: {$option: deployment}
+      guards: []
+    stop_if:
+    - path: [holds]
+      equals: true
+      cause: deployment_met
+evaluate:
+  gear: null
+  kind: evaluator
+  typical_seconds: 300
+  operation: evaluate
+  summary: Score a checkpoint on a dataset role with the task's shared evaluation;
+    stops the loop when the KPI is met.
+  options:
+    role:
+      type: role
+      default: proxy
+    of:
+      type: slot
+      choices:
+      - checkpoint
+      - candidate
+      - students
+      - student
+      default: checkpoint
+    stop_at_kpi:
+      type: boolean
+      default: true
+  roles:
+  - role
+  needs:
+  - '{of}'
+  gives:
+  - evaluation
+  build:
+  - component:
+      $operation: evaluate
+    request:
+      schema_version: 1
+      checkpoint:
+        $slot:
+          $option: of
+      dataset:
+        $dataset:
+          $option: role
+      dataset_role:
+        $option: role
+      scoring:
+        $state: scoring
+      round:
+        $state: round
+    stop_if:
+    - kpi: true
+      when:
+        $option: stop_at_kpi
+    give:
+      evaluation: []
+predict:
+  gear: null
+  kind: inferencer
+  typical_seconds: 240
+  operation: predict
+  summary: Predict on a dataset role and prepare the task's failure analysis request.
+  options:
+    role:
+      type: role
+      default: proxy
+    of:
+      type: slot
+      choices:
+      - checkpoint
+      - candidate
+      - students
+      - student
+      default: checkpoint
+  roles:
+  - role
+  needs:
+  - '{of}'
+  gives:
+  - analysis_request
+  build:
+  - component:
+      $operation: predict
+    request:
+      schema_version: 1
+      checkpoint:
+        $slot:
+          $option: of
+      dataset:
+        $dataset:
+          $option: role
+      scoring:
+        $state: scoring
+      round:
+        $state: round
+    give:
+      analysis_request:
+      - analysis_request
+infer:
+  gear: null
+  kind: inferencer
+  typical_seconds: 240
+  operation: infer
+  summary: Save the bound model's predictions of a checkpoint on a dataset role, without
+    scoring.
+  options:
+    role:
+      type: role
+      default: proxy
+    of:
+      type: slot
+      choices:
+      - checkpoint
+      - candidate
+      - students
+      - student
+      default: checkpoint
+  roles:
+  - role
+  needs:
+  - '{of}'
+  gives:
+  - predictions
+  build:
+  - component:
+      $operation: infer
+    request:
+      schema_version: 1
+      checkpoint:
+        $slot:
+          $option: of
+      dataset:
+        $dataset:
+          $option: role
+    give:
+      predictions:
+      - predictions
+train:
+  gear: null
+  kind: trainer
+  typical_seconds: 600
+  operation: train
+  summary: Train from the current checkpoint, or with of start from the revision's starting
+    weights, on mined samples or on a training role, validating on a role.
+  options:
+    of:
+      type: slot
+      choices:
+      - checkpoint
+      - start
+      default: checkpoint
+    tuning:
+      type: slot
+      choices:
+      - hyperparameters
+      nullable: true
+    data:
+      type: text
+      choices:
+      - selection
+      - training
+      default: selection
+    pool:
+      type: role
+      default: mining_pool
+    validate_on:
+      type: role
+      default: proxy
+    epochs:
+      type: integer
+      minimum: 1
+      nullable: true
+      configurable: true
+    overrides:
+      type: object
+      nullable: true
+      schema:
+        type: object
+        additionalProperties:
+          type: object
+          required:
+          - bundle
+          - class
+          properties:
+            bundle:
+              anyOf:
+              - type: string
+                pattern: ^[0-9a-f]{64}$
+              - type: object
+                required:
+                - uri
+                - sha256
+                - schema
+                properties:
+                  uri:
+                    type: string
+                  sha256:
+                    type: string
+                  schema:
+                    type: string
+            class:
+              type: string
+              pattern: ^[A-Za-z_][\w.]*:[A-Za-z_]\w*$
+  roles:
+  - validate_on
+  - data:training
+  - pool:selection
+  needs:
+  - '{of}'
+  - selection?
+  - '{tuning}'
+  gives:
+  - candidate
+  layout: model.train.layout
+keep_best:
+  gear: null
+  kind: checkpoint-selector
+  typical_seconds: 30
+  operation: null
+  summary: Keep the candidate only if it is better under the KPI than the accepted
+    evaluation.
+  needs:
+  - accepted
+  - evaluation
+  gives:
+  - checkpoint
+  - accepted
+  - analysis_request
+  - proxy_embeddings
+  build:
+  - component: select.checkpoint.best
+    request:
+      schema_version: 1
+      previous:
+        $slot: accepted
+      candidate:
+        $slot: evaluation
+      kpi:
+        $state: kpi
+    give:
+      checkpoint:
+      - checkpoint
+      accepted:
+      - evaluation
+      analysis_request:
+      - evaluation
+      - analysis_request
+      proxy_embeddings:
+      - evaluation
+      - embeddings
+    record:
+      kept:
+      - accepted
+fit:
+  kind: fitter
+  typical_seconds: 600
+  operation: quantize
+  sets_precision: run
+  summary: 'Fit ladder (decision point next_fit_action). With a deployment: FP16,
+    INT8, mixed precision, QKD, cheapest first; as the gate, ends the run when a rung
+    meets every limit. Without one (accuracy only): the rungs in actions, in order;
+    the first whose drop on every gated metric against the accepted evaluation stays
+    within max_drop is kept, and the run stops (accuracy_drop_exceeded) when none
+    does.'
+  options:
+    of:
+      type: slot
+      choices:
+      - checkpoint
+      - student
+      default: checkpoint
+    deployment:
+      type: deployment
+      configurable: true
+      nullable: true
+    calibrate_on:
+      type: role
+      default: proxy
+    actions:
+      type: texts
+      configurable: true
+      nullable: true
+      schema:
+        type: array
+        items:
+          type: string
+          enum:
+          - fp16
+          - int8
+          - mixed_precision
+          - qkd
+        minItems: 1
+        uniqueItems: true
+    max_drop:
+      type: number
+      minimum: 0
+      configurable: true
+      nullable: true
+    gate_metrics:
+      type: texts
+      configurable: true
+      nullable: true
+  roles:
+  - calibrate_on
+  needs:
+  - '{of}'
+  gives:
+  - '{of}'
+search_student:
+  kind: student-searcher
+  typical_seconds: 900
+  operation: nas
+  summary: 'NAS controller: propose student candidates from the search space and the
+    scores so far.'
+  options:
+    space:
+      type: object
+      configurable: true
+      required: true
+      schema:
+        type: object
+        additionalProperties: false
+        required:
+        - method
+        properties:
+          method:
+            type: string
+            enum:
+            - catalog
+            - weight_sharing
+            - agentic
+          candidates:
+            type: array
+            items:
+              type: string
+              minLength: 1
+          options:
+            type: object
+            additionalProperties: true
+          experimental:
+            type: boolean
+    candidates:
+      type: integer
+      minimum: 1
+      default: 4
+      configurable: true
+    strategy:
+      type: text
+      choices:
+      - rule
+      - astra_enhanced
+      - astra_direct
+      default: rule
+      configurable: true
+  needs:
+  - checkpoint
+  gives:
+  - students
+  layout: model.search_student.layout
+distill:
+  kind: distiller
+  typical_seconds: 900
+  operation: distill
+  summary: Distill the teacher (the current checkpoint) into students; short per candidate,
+    full on the chosen one; QKD optional.
+  options:
+    of:
+      type: slot
+      choices:
+      - students
+      - student
+      default: students
+    mode:
+      type: text
+      choices:
+      - short
+      - full
+      default: short
+    qkd:
+      type: boolean
+      default: false
+      configurable: true
+    epochs:
+      type: integer
+      minimum: 1
+      nullable: true
+      configurable: true
+    pool:
+      type: role
+      default: mining_pool
+    validate_on:
+      type: role
+      default: proxy
+  roles:
+  - pool
+  - validate_on
+  needs:
+  - checkpoint
+  - '{of}'
+  gives:
+  - '{of}'
+  build:
+  - component: student.distill
+    request:
+      schema_version: 1
+      model:
+        $binding: model
+      teacher:
+        $slot: checkpoint
+      '{of}':
+        $slot: '{of}'
+      mode:
+        $option: mode
+      qkd:
+        $option: qkd
+      pool:
+        $dataset:
+          $option: pool
+      trained:
+        $state: trained
+      validation:
+        $dataset:
+          $option: validate_on
+      epochs:
+        $option: epochs
+    give:
+      '{of}':
+      - '{of}'
+keep_pareto:
+  kind: pareto-selector
+  typical_seconds: 30
+  operation: null
+  summary: Keep the Pareto front of the students that hold the guards and pick the
+    best under the KPI; stops when it stops improving.
+  options:
+    patience:
+      type: integer
+      minimum: 1
+      default: 1
+      configurable: true
+  needs:
+  - scores
+  gives:
+  - student
+  layout: model.keep_pareto.layout
+quantize:
+  kind: quantizer
+  typical_seconds: 300
+  operation: quantize
+  sets_precision: option
+  summary: Quantize the chosen student (PTQ; INT8 / FP8 calibrated on a role, FP16
+    not calibrated).
+  options:
+    precision:
+      type: text
+      choices:
+      - int8
+      - fp8
+      - fp16
+      configurable: true
+      required: true
+    calibrate_on:
+      type: role
+      default: proxy
+  roles:
+  - calibrate_on
+  needs:
+  - student
+  gives:
+  - student
+  layout: model.quantize.layout
+export:
+  gear: null
+  kind: exporter
+  typical_seconds: 300
+  operation: export
+  summary: 'Export a checkpoint (quantized: Q/DQ for INT8 / FP8) as ONNX graphs with
+    export.json (khai.export.v1); every graph passes onnx.checker.'
+  options:
+    of:
+      type: slot
+      choices:
+      - checkpoint
+      - student
+      default: checkpoint
+    precision:
+      type: text
+      choices:
+      - fp32
+      - fp16
+      - int8
+      - fp8
+      nullable: true
+      configurable: true
+  needs:
+  - '{of}'
+  gives:
+  - exported
+  build:
+  - component:
+      $operation: export
+    request:
+      schema_version: 1
+      checkpoint:
+        $slot:
+          $option: of
+      precision:
+        $option: precision
+    give:
+      exported: []
+
+# The gear's private slots (the engine's slots and the exchange slots' kinds are tao-khai's
+# SLOT_KINDS): slot name -> kind id (<owner>/<name>@<major>).
+slots:
+  candidate: tao-pytorch/candidate@1
+  proxy_embeddings: tao-pytorch/proxy-embeddings@1

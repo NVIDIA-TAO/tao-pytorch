@@ -1,0 +1,22 @@
+{
+  "defaults": {
+    "keep_fp32": []
+  },
+  "schema": {
+    "additionalProperties": false,
+    "description": "Cast to FP16 (the safest rung of the fit ladder); ``keep_fp32`` keeps matching modules in FP32 (e.g.\nnormalization layers).",
+    "properties": {
+      "keep_fp32": {
+        "default": [],
+        "items": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "title": "Keep Fp32",
+        "type": "array"
+      }
+    },
+    "title": "PtqFp16",
+    "type": "object"
+  }
+}

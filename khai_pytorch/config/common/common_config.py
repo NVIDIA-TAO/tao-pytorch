@@ -10,8 +10,9 @@ domain (``fields.Tunable``); it does not start a search. Unmarked fields are not
 candidates.
 """
 
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
+from khai.core.cv.api import Count, Document, Positive
 from pydantic import Field
 
 from khai_pytorch.config.common.choices import (
@@ -20,9 +21,9 @@ from khai_pytorch.config.common.choices import (
     Device,
     ExportFormat,
     ImageChannels,
+    ImageInput,
     IntervalUnit,
     ModelDtype,
-    TrtDataType,
 )
 from khai_pytorch.config.common.fields import (
     Epochs,
@@ -32,11 +33,8 @@ from khai_pytorch.config.common.fields import (
     RGBStd,
     Seed,
     TrainBatchSize,
-    TrtMaxBatchSize,
     WeightDecay,
 )
-from khai.core.cv.schema.common import Count, Document, Positive
-from khai.core.cv.schema.export import ImageInput
 
 BatchSize = Literal[-1] | Positive
 
@@ -107,11 +105,13 @@ class TaskOptionsConfig(Document):
         description="Scoring options for the bound task, validated by the worker against the task "
         "profile's options_schema (e.g. class_ids, ignore_index).",
     )
-    gap_options: dict[str, Any] = Field(
-        default_factory=dict,
-        description="Overrides of the task profile's gap_analysis.options for gap analysis "
-        "(e.g. minimum_iou).",
-    )
+
+    # The declared drop list the published configuration carries: stored configs written while
+    # ``gap_options`` was a field (top-level, next to ``task_options``) still load — every gate
+    # drops the key before validating (``khai.core.cv.config.paths.upgrade_config``).
+    LEGACY: ClassVar[list[dict[str, str]]] = [
+        {"drop": "gap_options", "reason": "data-method settings moved to the methods' params"}
+    ]
 
 
 class TrainConfig(Document):
@@ -190,6 +190,13 @@ class ExportConfig(Document):
     batch_size: BatchSize = Field(
         default=-1, description="Exported batch size; -1 requests a dynamic batch dimension."
     )
+    dimensions: dict[str, dict[str, Positive]] = Field(
+        default_factory=lambda: {"batch": {"min": 1, "opt": 8, "max": 32}},
+        description=(
+            "Ranges of the exported graphs' named dynamic dims as {min, opt, max}; "
+            "\"batch\" is the batch axis (used when batch_size is -1)."
+        ),
+    )
     verbose: bool = Field(default=False, description="Enable detailed export logging.")
     export_format: ExportFormat = Field(
         default=ExportFormat.ONNX, description="Model export format, subject to worker support."
@@ -201,50 +208,6 @@ class ExportConfig(Document):
             "or float32 normalized outside it."
         ),
     )
-
-
-class CalibrationConfig(Document):
-    """Calibration inputs and sampling defaults for models that support quantization."""
-
-    cal_image_dir: list[str] | None = Field(
-        default=None, description="Image directories used for quantization calibration."
-    )
-    cal_cache_file: str | None = Field(default=None, description="Path for the generated calibration cache.")
-    cal_batch_size: Positive = Field(default=1, description="Images per calibration batch.")
-    cal_batches: Positive = Field(default=1, description="Number of calibration batches to process.")
-
-
-class TrtConfig(Document):
-    """TensorRT workspace and optimization-profile defaults."""
-
-    workspace_size: Count = Field(default=1024, description="TensorRT workspace limit in megabytes.")
-    min_batch_size: Positive = Field(
-        default=1, description="Minimum batch size in the TensorRT optimization profile."
-    )
-    opt_batch_size: Positive = Field(default=1, description="Batch size TensorRT optimizes the engine for.")
-    max_batch_size: TrtMaxBatchSize = 1
-    data_type: TrtDataType = Field(default=TrtDataType.FP32, description="Engine floating-point precision.")
-    layers_precision: list[str] = Field(
-        default_factory=list, description="Per-layer precision overrides understood by the engine builder."
-    )
-
-
-class GenTrtEngineConfig(Document):
-    """Engine-build inputs; models add their TensorRT settings as a typed section."""
-
-    results_dir: str | None = Field(default=None, description="Directory for TensorRT engine-build outputs.")
-    gpu_id: Count = Field(default=0, description="Local GPU index used to build the engine.")
-    onnx_file: str | None = Field(default=None, description="Input ONNX model to convert to TensorRT.")
-    trt_engine: str | None = Field(
-        default=None, description="Output path for the serialized TensorRT engine."
-    )
-    timing_cache: str | None = Field(
-        default=None, description="TensorRT tactic timing cache to read or update."
-    )
-    batch_size: BatchSize = Field(
-        default=-1, description="Engine batch size; -1 uses dynamic batch profiles."
-    )
-    verbose: bool = Field(default=False, description="Enable detailed engine-build logging.")
 
 
 class CommonExperimentConfig(Document):

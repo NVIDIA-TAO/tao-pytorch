@@ -17,8 +17,8 @@ from typing import Any
 
 from pytorch_lightning.loggers import WandbLogger
 
-from khai.core.cv.schema.packs import OutputFile
-from khai.core.cv.validation import atomic_json
+from khai.core.cv.api import OutputFile
+from khai.core.cv.api import atomic_json
 
 PROVIDER = "wandb"
 RUN_FILE = "run.json"                           # tracking/run.json: the run this training tracked

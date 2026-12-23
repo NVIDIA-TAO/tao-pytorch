@@ -5,17 +5,23 @@
 Skeleton: registered, not built yet. The host refuses it unless ``search_space.experimental`` is true.
 """
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, ClassVar
 
-from khai.core.cv.vocab import ErrorCode, Hook, Method
-from khai.core.errors import CapabilityError
-from khai.op.registry import register
+from khai.core.cv.api import ErrorCode, Hook
+from khai.core.cv.api import CapabilityError
+from khai.op.api import register
+
+from khai_pytorch.ops.methods.nas import params
 from khai_pytorch.ops.methods.nas.base import NasMethod
 
 
-@register(Method.WEIGHT_SHARING)
+@register("weight_sharing")
 class WeightSharing(NasMethod):
     """Search method weight_sharing: a pruned or supernet subnet built from the teacher's own weights (experimental)."""
+
+    params_model = params.WeightSharing
+    defaults: ClassVar[dict] = {}
+    built = False
 
     requires = (Hook.PARAMS,)
     experimental = True

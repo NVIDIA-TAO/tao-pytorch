@@ -7,8 +7,8 @@ from typing import Annotated, Literal
 from pydantic import Field
 
 from khai_pytorch.config.common.architecture import DecoderLayers, Dropout, EncoderLayers, TransformerConfig
-from khai.core.cv.schema.common import Count, Document, Fraction, NonNegativeFloat, Positive, PositiveFloat
-from khai.core.cv.vocab import Name
+from khai.core.cv.api import Count, Document, Fraction, NonNegativeFloat, Positive, PositiveFloat
+from khai.core.cv.api import Name
 
 
 class OneFormerFeatureLevel(Name):

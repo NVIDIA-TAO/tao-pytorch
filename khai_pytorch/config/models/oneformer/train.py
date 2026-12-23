@@ -14,7 +14,7 @@ from khai_pytorch.config.common.fields import (
     Tunable,
     WeightDecay,
 )
-from khai.core.cv.schema.common import Count, NonNegativeFloat, PositiveFloat
+from khai.core.cv.api import Count, NonNegativeFloat, PositiveFloat
 
 
 class OneFormerTrainConfig(FineTuneConfig):

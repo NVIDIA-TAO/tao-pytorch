@@ -13,9 +13,9 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from khai.core.cv.loading import load
-from khai.op.components.base import Component, UnsupportedOperation
-from khai.op.components.data import child, read_rows
+from khai.core.cv.api import load
+from khai.op.api import Component, UnsupportedOperation
+from khai.op.api import child, read_rows
 
 Row = Mapping[str, Any]
 

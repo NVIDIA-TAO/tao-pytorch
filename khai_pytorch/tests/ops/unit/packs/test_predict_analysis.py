@@ -7,16 +7,15 @@ row's embedding, so a round analyzes and mines from the evaluation without predi
 import json
 
 import numpy as np
-from PIL import Image
 import pytest
-
 from khai.core.cv.vocab import ArtifactSchema
 from khai.op.datasets import DatasetKind
-from khai.op.jobs.jobs import JobArtifacts, JobContext, bind
-from khai_data_services.ops.services import snapshot_dataset
+from khai.op.jobs.jobs import JobArtifacts, JobContext
 from khai_pytorch.ops.operations import EvaluateOp, PredictOp
-from support import resolved
+from khai_pytorch.ops.runtime import bind
+from PIL import Image
 from siglip2_support import single_thread, staged_model  # noqa: F401
+from support import resolved, snapshot_dataset
 
 FORMAT = "retrieval.identities"
 
@@ -69,7 +68,8 @@ def test_the_proxy_evaluation_returns_the_analysis_request_by_reference_and_each
         dataset = snapshot_dataset(artifacts, data, DatasetKind(role, FORMAT))
         workspace = tmp_path / f"workspace-{role}"
         workspace.mkdir()
-        request = {"schema_version": 1, "checkpoint": checkpoint, "dataset": dataset, "dataset_role": role}
+        request = {"schema_version": 1, "checkpoint": checkpoint, "dataset": dataset, "dataset_role": role,
+                   **({"round": 2} if role == "proxy" else {})}
         return dataset, component.invoke_with_context(request, JobContext(artifacts, workspace, resolved=resolved()))
 
     proxy, result = evaluate("proxy")
@@ -77,6 +77,7 @@ def test_the_proxy_evaluation_returns_the_analysis_request_by_reference_and_each
     assert vectors.shape[0] == len(rows) and np.allclose(np.linalg.norm(vectors, axis=1), 1, atol=1e-5)
     analysis = result["analysis_request"]
     assert "records" not in analysis   # by reference: the context's dataset rows and predictions
+    assert analysis["iteration"] == 2  # the Job's round is the report's iteration
     context = analysis["context"]
     assert (context["snapshot"], context["predictions"], context["embeddings"]) == (
         proxy, result["predictions"], result["embeddings"])

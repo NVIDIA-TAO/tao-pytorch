@@ -23,7 +23,7 @@ class SegFormerPack(ModelPack):
     inferencer_class = ".scripts.inference:SegFormerInferencer"
     evaluator_class = ".scripts.evaluate:SegFormerEvaluator"
     trainer_class = ".scripts.train:SegFormerTrainer"
-    data_enhancer_class = ".scripts.enhance:SegFormerDataEnhancer"
+    embedder_class = ".scripts.embed:SegFormerEmbedder"
     device = None  # Set by build_model.
     load_report = None
 

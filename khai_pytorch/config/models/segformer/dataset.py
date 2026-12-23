@@ -5,7 +5,7 @@
 from pydantic import Field, FiniteFloat
 
 from khai_pytorch.config.common.fields import HFlipProbability
-from khai.core.cv.schema.common import Document, Fraction, NonNegativeFloat, PositiveFloat
+from khai.core.cv.api import Document, Fraction, NonNegativeFloat, PositiveFloat
 
 
 class SegFormerFlipConfig(Document):

@@ -1,0 +1,11 @@
+# Deliberate mentions: task ids (not modules; versioned schema ids are skipped) and the names the packages had before
+# the split, kept verbatim in prose and the migration documentation.
+khai.op.task.embedding.retrieval
+khai.op.task.referring_segmentation
+khai.op.task.segmentation.semantic
+khai.harness.cv.runner.gears.model_gear
+khai_core.cv
+khai_harness.cv
+khai.config
+khai.gears
+khai.stacks

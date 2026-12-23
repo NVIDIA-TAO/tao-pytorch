@@ -4,8 +4,8 @@
 
 from pydantic import Field
 
-from khai.core.cv.schema.common import Document, Positive, PositiveFloat
-from khai.core.cv.vocab import Name
+from khai.core.cv.api import Document, Positive, PositiveFloat
+from khai.core.cv.api import Name
 
 
 class SegFormerMitBackbone(Name):

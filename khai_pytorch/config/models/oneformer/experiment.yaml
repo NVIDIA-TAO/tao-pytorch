@@ -3,7 +3,6 @@
 device: cuda
 seed: 123
 task_options: {}
-gap_options: {}
 model:
   backbone:
     name: D2SwinTransformer

@@ -16,23 +16,23 @@ into Lightning's automatic optimization with KHAI's rules:
 
 The pack keeps placing its inputs: batches reach ``training_step`` as the DataLoader made them.
 """
-from collections.abc import Mapping
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 import pytorch_lightning as pl
 import torch
+from khai.core.cv.api import OutputFile
+from khai.core.cv.api import atomic_json
+from khai.op.api import Update
 
-from khai.core.cv.schema.packs import OutputFile
-from khai.core.cv.validation import atomic_json
-from khai.core.cv.vocab import Operation
+from khai_pytorch.ops.names import StackOperation
 from khai_pytorch.ops.lightning.data import Batch
-from khai.op.progress import Update
 
 STATE_KEY = "khai"          # the KHAI section of a Lightning checkpoint
 STATE_VERSION = 1           # its version; other versions are refused
-TRAIN_PHASE = Operation.TRAIN.value
+TRAIN_PHASE = StackOperation.TRAIN
 TRAINING_LOG = OutputFile.TRAINING_LOG.value
 
 

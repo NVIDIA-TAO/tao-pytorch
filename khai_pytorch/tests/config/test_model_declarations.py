@@ -1,13 +1,13 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""The pytorch ``ConfigSpec`` names the five model configurations this repository still ships;
-siglip2-pas moved to khai, whose built-in declaration provides it."""
+"""The pytorch ``ConfigSpec`` names the six model configurations this repository ships — siglip2-pas
+included, whose worker declaration is this plug-in's ``config_package`` (``ops/plugin.py``)."""
 
 from pathlib import Path
 
-from khai.core.cv.catalog.reader import model_manifests, model_metadata
+from khai.core.cv.catalog.reader import model_manifests
 from khai.core.cv.config import specs
-from khai.core.cv.config.spec import BUILT_IN
+from khai.core.cv.config.spec import ConfigSpec
 from khai_pytorch.config import CONFIG
 
 MODELS = {
@@ -16,28 +16,31 @@ MODELS = {
     "oneformer": "oneformer",
     "segformer": "segformer",
     "siglip2": "siglip2",
+    "siglip2_pas": "siglip2-pas",
 }
-BUILT_IN_MODELS = {"siglip2_pas": "siglip2-pas"}  # khai's own, not this repository's
 
 ROOT = Path(__file__).resolve().parents[2] / "config" / "models"
 
 
 def test_the_declaration_points_at_the_models_package():
-    """The suites declare the pytorch spec (tests/conftest.py) beside khai's built-in one."""
+    """The suites load the plug-ins for the session (tests/conftest.py): the model plug-in's
+    ``config_package`` is the declaration of this repository's models package."""
     assert CONFIG.name == "pytorch"
     assert CONFIG.models == "khai_pytorch.config.models"
-    assert specs() == (BUILT_IN, CONFIG)
+    declarations = [spec for spec in specs() if spec.models == CONFIG.models]
+    assert declarations == [
+        ConfigSpec(name="model", models="khai_pytorch.config.models",
+                   tasks="khai_pytorch.config.tasks"),
+    ]
 
 
 def test_every_model_folder_declares_metadata_recipe_and_defaults(catalog_models):
-    """Each of the five model folders ships ``catalog.yaml``, ``default_config.py`` and
-    ``experiment.yaml``, and the reader composes a manifest for it; siglip2-pas is no longer one
-    of them.
+    """Each of the six model folders ships ``catalog.yaml``, ``default_config.py`` and
+    ``experiment.yaml``, and the reader composes a manifest for it.
     """
-    assert set(catalog_models) == set(MODELS) | set(BUILT_IN_MODELS)
+    assert set(catalog_models) == set(MODELS)
     manifests = model_manifests()
-    assert set(manifests) == set(MODELS) | set(BUILT_IN_MODELS)
-    assert not (ROOT / "siglip2_pas").exists()
+    assert set(manifests) == set(MODELS)
     for folder, model_id in MODELS.items():
         directory = ROOT / folder
         assert (directory / "catalog.yaml").is_file()
@@ -47,5 +50,3 @@ def test_every_model_folder_declares_metadata_recipe_and_defaults(catalog_models
         assert manifests[folder]["id"] == model_id
         assert manifests[folder]["defaults"]
         assert manifests[folder]["config_schema"]
-    for folder, model_id in BUILT_IN_MODELS.items():
-        assert manifests[folder]["id"] == model_id

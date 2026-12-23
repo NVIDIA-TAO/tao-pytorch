@@ -12,8 +12,11 @@ from pathlib import Path
 
 import torch
 
+from khai_pytorch.ops.objectives.embedding_retrieval import (
+    RetrievalTrainer,
+    last_blocks,
+)
 from khai_pytorch.ops.scripts import operation_cli
-from khai_pytorch.ops.objectives.retrieval import RetrievalTrainer, last_blocks
 
 PACK = Path(__file__).resolve().parents[1]
 

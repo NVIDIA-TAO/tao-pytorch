@@ -1,12 +1,11 @@
 # Model configuration
 
-`khai_pytorch/config/` holds the model configurations that have not moved to khai
-yet: `common/` the shared building blocks and `models/<model>/` one folder per model
-(dinov3, segformer, oneformer, mask-grounding-dino, siglip2). They are not published:
-khai reads only its built-in configuration — siglip2-pas, which moved to tao-khai's
-`khai/core/cv/config/models/siglip2_pas/` — so khai's catalog and the worker do not
-list these models, and only this repository's suites declare them (`CONFIG` in
-`config/__init__.py`, installed by `tests/conftest.py`). `khai.core.cv.config`'s
+`khai_pytorch/config/` holds the model configurations: `common/` the shared
+building blocks and `models/<model>/` one folder per model (dinov3, segformer,
+oneformer, mask-grounding-dino, siglip2, siglip2-pas). They are published through
+the model plug-in's `config_package` (`ops/plugin.py`), so khai's catalog and the
+worker list them; this repository's suites also declare the same `ConfigSpec`
+(`CONFIG` in `config/__init__.py`, installed by `tests/conftest.py`). `khai.core.cv.config`'s
 loader resolves recipes and overrides and `khai.core.cv.catalog.reader` reads the catalog entries. The
 declaration mechanism, the loader and the resolution rule are documented in
 tao-khai's `khai/docs/core/cv-configuration.md`; this file describes the model
@@ -31,8 +30,8 @@ khai_pytorch/config/
       model.py           # architecture and weight loading
       dataset.py         # data sources, loaders, augmentation
       train.py           # optimization, losses, PEFT, regularization
-      deploy.py          # export and TensorRT
-      mining.py          # optional model-specific acquisition config (SigLIP2)
+      deploy.py          # export
+      scoring.py         # optional model-specific acquisition config (SigLIP2)
       default_config.py  # evaluate/inference and ExperimentConfig
       experiment.yaml    # specific recipe overrides
 ```
@@ -62,7 +61,6 @@ does not implement that operation in a worker.
 | `EvaluateConfig`, `InferenceConfig` | devices, input checkpoint/engine, batch size, output directory |
 | `ExportConfig` | checkpoint/ONNX paths, input dimensions, batch size and export format |
 | `CalibrationConfig` | calibration inputs and sampling |
-| `TrtConfig`, `GenTrtEngineConfig` | TensorRT workspace/profile and engine-build inputs |
 
 Paths default to `None` and accept YAML `null`, including checkpoint and export
 paths that TAO marks as mandatory with `???`. Required assets must be checked by
@@ -116,7 +114,7 @@ Pydantic fields. Selected hyperparameters also expose `automl_enabled` as a Bool
 JSON Schema annotation. The plain YAML loader does not implement Hydra composition or
 OmegaConf interpolation and required-value semantics. Null paths need an
 operation-specific readiness check. Relationships such as GPU-count consistency
-or TensorRT profile ordering also need explicit validation. `Document` freezes
+also need explicit validation. `Document` freezes
 field reassignment; repeated settings now use immutable tuple defaults, while the
 remaining list and dictionary fields can still be mutated in place.
 
@@ -198,7 +196,7 @@ Every model package mirrors TAO's per-model
 `model.py`/`dataset.py`/`train.py`/`deploy.py`/`default_config.py` split: a class
 lives in the module for the role it configures — architecture and weight loading
 in `model.py`, data sources, loaders and augmentation in `dataset.py`, optimization,
-losses, PEFT and regularization in `train.py`, export and TensorRT in `deploy.py`,
+losses, PEFT and regularization in `train.py`, export in `deploy.py`,
 and evaluate/inference sections with `ExperimentConfig` in `default_config.py`. A
 role with no classes keeps only a module docstring saying so. Classes defined in
 a model package carry the model's prefix (for example `SigLIP2DataLoaderConfig`),
@@ -213,9 +211,11 @@ have one definition, without adding TAO, Hydra or GPU dependencies.
 The other models' numerical recipes and worker keys are preserved. Nested
 architecture, augmentation and optimizer settings reject unknown fields,
 invalid types and invalid ranges before execution; for example, SegFormer Adam
-betas must be less than one. Task/gap options and grounding loss weights remain
-explicit extensible mappings. Cross-field architecture relationships and asset
-readiness still require worker validation.
+betas must be less than one. `task_options` and grounding loss weights remain
+explicit extensible mappings; analysis options are the data gear's — a stored
+config's legacy `gap_options` key is dropped on load (logged once), not
+validated. Cross-field architecture relationships and asset readiness still
+require worker validation.
 
 ## Resolution
 
@@ -252,12 +252,13 @@ train:
   loss_type: siglip
 ```
 
-Common deployment/planning defaults retain their existing validation and budget
-split replacement semantics. `khai.core.cv.defaults` contains their implementation
-and remains the public import path.
+Common deployment/planning defaults keep their validation in `khai.core.cv.defaults`,
+which remains the public import path. The model gear's own defaults (its budget split,
+`student_id_chars`) are in `gear/gear.yaml` (`defaults`); a site overrides one whole under
+`gears.<gear name>.<key>` of its CV defaults.
 
 `khai.core.cv/config/models/loader.py` applies the resolution above over every
-declaration (khai's built-in one, and `CONFIG` where this repository's suites install
+declaration (the active plug-ins', and `CONFIG` where this repository's suites install
 it): each declared `models` package contributes one folder
 per model, discovered lazily on first use — the folder name (`_` → `-`) is the
 model id, and the package must define `default_config.ExperimentConfig`
@@ -288,8 +289,10 @@ source digest. No NAS search/execution behavior is introduced by this restructur
 
 ## Mining prompts
 
-SigLIP2's optional `mining.prompts` section is defined in
-`models/siglip2/mining.py` and inherited by PAS. It defaults to `null`.
+SigLIP2's optional `scoring.prompts` section is defined in
+`models/siglip2/scoring.py` and inherited by PAS. It defaults to `null`.
+A stored configuration that still carries the section as `mining` loads as
+`scoring`; carrying both is refused.
 Prompt concepts, exclusive/independent semantics, uncertainty weights and named
 views must be supplied for uncertainty exploration. No task ontology is assumed.
 Ordinary model operations and retrieval-only hybrid mining need no prompt bank.

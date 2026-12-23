@@ -6,15 +6,16 @@ import subprocess
 import sys
 
 import numpy as np
-from PIL import Image
 import pytest
 import torch
-
 from khai.op.cli import main, selfcheck
-from khai_pytorch.config.models.siglip2.default_config import ExperimentConfig
 from khai.op.loader import discover, load_entry, load_manifest, pack_config
-from siglip2_support import single_thread, staged_model  # noqa: F401
+from khai_pytorch.config.models.siglip2.default_config import ExperimentConfig
+from PIL import Image
+from siglip2_support import single_thread, staged_model
 from support import job_values
+
+__all__ = ["single_thread", "staged_model"]
 
 
 def test_discovery_without_optional_model_frameworks():
@@ -28,11 +29,8 @@ class RejectModelImports(importlib.abc.MetaPathFinder):
             raise AssertionError(fullname)
 sys.meta_path.insert(0, RejectModelImports())
 from khai_pytorch.ops.pack import ModelPack
-from khai.core.cv.config import installed
 from khai.op.cli import main
-from khai_pytorch.config import CONFIG
-with installed(CONFIG):  # base siglip2 is not built into khai: this repository declares it
-    raise SystemExit(main(['list']))
+raise SystemExit(main(['list']))
 """
     result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=True)
     models = {item["id"] for item in json.loads(result.stdout)}
@@ -103,7 +101,7 @@ def test_registered_pas_cli_inference_embedding_training_and_evaluation(staged_m
     values.write_text(json.dumps(job_values()))
     common = ["--model", "siglip2-pas", "--checkpoint", str(staged_model.checkpoint),
               "--data", str(data), "--images", str(tmp_path), "--config", str(config), "--values", str(values)]
-    for operation in ("evaluate", "train", "analyze"):
+    for operation in ("evaluate", "train"):
         output = tmp_path / operation
         assert main([operation, *common, "--output", str(output)]) == 0
         result = json.loads((output / "result.json").read_text())
@@ -153,11 +151,8 @@ class RejectPasImports(importlib.abc.MetaPathFinder):
         if fullname.startswith('khai_pytorch.ops.models.siglip2_pas'):
             raise AssertionError(fullname)
 sys.meta_path.insert(0, RejectPasImports())
-from khai.core.cv.config import installed
 from khai.op.cli import main
-from khai_pytorch.config import CONFIG
-with installed(CONFIG):  # base siglip2 is not built into khai: this repository declares it
-    raise SystemExit(main(sys.argv[1:]))
+raise SystemExit(main(sys.argv[1:]))
 """
     output = tmp_path / "image-training"
     subprocess.run([sys.executable, "-c", script, "train", "--model", "siglip2", "--checkpoint",

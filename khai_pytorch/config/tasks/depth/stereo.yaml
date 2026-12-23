@@ -1,0 +1,57 @@
+# Stereo depth estimation: the task contract (schema: khai.core.cv.schema.tasks.TaskProfile). Scoring: khai.op/tasks/depth/stereo/
+id: depth.stereo.v1
+category: depth
+title: Stereo depth estimation
+description: Predict per-pixel disparity between a rectified left/right image pair (left image reference).
+annotation:
+  data_format: stereo.disparity
+  description: file_name is the left image and right_file_name the right image; target is ground-truth disparity in pixels
+    with an optional binary valid_mask.
+  prediction: '{"disparity": float array (H, W) in pixels}'
+  row_schema:
+    type: object
+    required: [file_name, right_file_name, target]
+    properties:
+      file_name: {type: string}
+      target:
+        anyOf: [{type: object, required: [path]}, {type: array, minItems: 1}]
+      valid_mask:
+        anyOf: [{type: object, required: [path]}, {type: array, minItems: 1}]
+      scene: {type: string}
+    description: disparity target in pixels
+metrics:
+- id: epe
+  description: Mean absolute disparity error (end-point error) in pixels.
+  direction: minimize
+  unit: pixels
+  aggregation: valid pixels over the dataset
+- id: d1
+  description: 'Outlier pixels: error > 3 px and > 5% of the true disparity.'
+  direction: minimize
+  unit: fraction
+  aggregation: valid pixels over the dataset
+  bounds: [0, 1]
+- id: bad_1px
+  description: Pixels with error > 1 px.
+  direction: minimize
+  unit: fraction
+  aggregation: valid pixels over the dataset
+  bounds: [0, 1]
+- id: bad_3px
+  description: Pixels with error > 3 px.
+  direction: minimize
+  unit: fraction
+  aggregation: valid pixels over the dataset
+  bounds: [0, 1]
+protocol: khai-stereo-epe-d1.v1
+protocol_params:
+  d1_error_pixels: 3
+  d1_relative_error: 0.05
+  bad_pixel_errors: {bad_1px: 1, bad_3px: 3}
+options_schema:
+  type: object
+  additionalProperties: false
+  properties:
+    min_value: {type: number, minimum: 0, default: 0.0}
+    max_value: {type: [number, 'null'], default: null}
+    invalid_error: {type: number, exclusiveMinimum: 3, default: 1000.0}

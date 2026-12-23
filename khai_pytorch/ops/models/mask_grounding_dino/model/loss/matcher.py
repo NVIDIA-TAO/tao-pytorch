@@ -104,7 +104,7 @@ class HungarianMatcher(nn.Module):
         sizes = [len(v["boxes"]) for v in targets]
         try:
             indices = [linear_sum_assignment(c[i]) for i, c in enumerate(C.split(sizes, -1))]
-        except Exception:
+        except ValueError:
             indices = []
             device = C.device
             for i, (c, _size) in enumerate(zip(C.split(sizes, -1), sizes)):

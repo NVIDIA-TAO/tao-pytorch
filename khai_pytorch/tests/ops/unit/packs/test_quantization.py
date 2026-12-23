@@ -12,14 +12,15 @@ from PIL import Image
 import pytest
 import torch
 
-from khai.core.cv.defaults import method_params
-from khai.core.cv.schema.components import Exported, Quantized
+from khai.core.cv.schema.components import Exported
 from khai.core.cv.schema.export import ExportMetadata, parse_export_metadata
-from khai.core.cv.vocab import ArtifactSchema, Module, Operation
+from khai.core.cv.vocab import ArtifactSchema
+from khai_pytorch.ops.names import StackOperation
 from khai.core.errors import CapabilityError
 from khai.op.datasets import DatasetKind
-from khai.op.jobs.jobs import JobArtifacts, JobContext, bind
-from khai_data_services.ops.services import snapshot_dataset
+from khai.op.jobs.jobs import JobArtifacts, JobContext
+from khai_pytorch.ops.runtime import bind
+from khai_pytorch.contracts import Quantized
 from khai_pytorch.ops import quantization
 from khai_pytorch.ops.methods.packs import Samples, open_pack
 from khai_pytorch.ops.methods.quantize import MixedPrecision, PtqFp16, PtqInt8
@@ -27,6 +28,7 @@ from khai_pytorch.ops.methods.quantize.ptq_int8 import (calibrate_histogram, cal
                                                         quant_config)
 from khai_pytorch.ops.operations import ExportOp
 from siglip2_support import single_thread, staged_model  # noqa: F401
+from support import snapshot_dataset
 
 # ModelOpt is the ``quantize`` extra (not in every ops environment yet): the quantize methods load it when they run.
 mtq = pytest.importorskip("modelopt.torch.quantization")
@@ -167,7 +169,7 @@ class QuantizeJob:
         workspace.mkdir()
         return JobContext(self.artifacts, workspace)
 
-    def pack(self, operation: str = Operation.EVALUATE, **export):
+    def pack(self, operation: str = StackOperation.EVALUATE, **export):
         config = json.loads(json.dumps(self.config))
         config["export"].update({"on_cpu": True, "input_height": 8, "input_width": 8, **export})
         pack = open_pack({"model": "siglip2-pas", "pack": "siglip2-pas", "config": config})
@@ -183,7 +185,7 @@ def job(staged_model, tmp_path):
 @pytest.mark.parametrize("staged_model", ["fixed"], indirect=True)
 def test_int8_quantizes_the_image_tower_and_exports_qdq_graphs_with_their_metadata(job, tmp_path):
     # the params a Job carries: the host's shipped defaults (the worker fills nothing in), the sample count and seed set
-    params = {**method_params(Module.QUANTIZE, "ptq_int8"), "calibration_samples": 4, "seed": 3}
+    params = {**PtqInt8.defaults, "calibration_samples": 4, "seed": 3}
     result = PtqInt8(params).run(job.request("int8"), job.context())
     Quantized.check(result)
     assert result["excluded"] == ["*text_model*", "backbone.inner.vision_model.head.attention.out_proj"]
@@ -201,7 +203,7 @@ def test_int8_quantizes_the_image_tower_and_exports_qdq_graphs_with_their_metada
     quantized, floating = (pack.predict(row, images)["embedding"] for pack in (evaluated, reference))
     assert float(quantized @ floating) > 0.9
 
-    exporter = job.pack(Operation.EXPORT, encoder_type="separate", image_input="uint8")
+    exporter = job.pack(StackOperation.EXPORT, encoder_type="separate", image_input="uint8")
     exporter.load(checkpoint)
     vision, text = exporter.export(tmp_path / "onnx")
     document = parse_export_metadata(json.loads((tmp_path / "onnx/export.json").read_text()))
@@ -226,9 +228,9 @@ def test_int8_quantizes_the_image_tower_and_exports_qdq_graphs_with_their_metada
 
 @pytest.mark.parametrize("staged_model", ["fixed"], indirect=True)
 def test_fp16_exports_float16_graphs_without_qdq(job, tmp_path):
-    result = PtqFp16(method_params(Module.QUANTIZE, "ptq_fp16")).run(job.request("fp16"), job.context())
+    result = PtqFp16(dict(PtqFp16.defaults)).run(job.request("fp16"), job.context())
     assert result["calibration"] is None and result["provenance"]["explicit"] is False
-    exporter = job.pack(Operation.EXPORT, encoder_type="separate")
+    exporter = job.pack(StackOperation.EXPORT, encoder_type="separate")
     exporter.load(job.artifacts.path(result["checkpoint"]))
     vision, _ = exporter.export(tmp_path / "onnx")
     document = parse_export_metadata(json.loads((tmp_path / "onnx/export.json").read_text()))
@@ -287,7 +289,7 @@ def cuda_extension():
 @pytest.mark.parametrize("staged_model", ["fixed"], indirect=True)
 def test_a_cuda_export_without_modelopts_cuda_extension_fails_typed_instead_of_crashing(job, tmp_path, monkeypatch):
     result = PtqInt8(INT8).run(job.request("int8"), job.context())
-    exporter = job.pack(Operation.EXPORT, encoder_type="separate", on_cpu=False)
+    exporter = job.pack(StackOperation.EXPORT, encoder_type="separate", on_cpu=False)
     exporter.load(job.artifacts.path(result["checkpoint"]))
     monkeypatch.setattr(extensions, "get_cuda_ext", lambda *args, **kwargs: None)
     with pytest.raises(CapabilityError, match="export.on_cpu") as raised:
@@ -300,7 +302,7 @@ def test_a_cuda_export_without_modelopts_cuda_extension_fails_typed_instead_of_c
 @pytest.mark.parametrize("staged_model", ["fixed"], indirect=True)
 def test_a_quantized_model_exports_on_the_gpu_with_modelopts_cuda_extension(job, tmp_path):
     result = PtqInt8(INT8).run(job.request("int8"), job.context())
-    exporter = job.pack(Operation.EXPORT, encoder_type="separate", on_cpu=False)
+    exporter = job.pack(StackOperation.EXPORT, encoder_type="separate", on_cpu=False)
     exporter.load(job.artifacts.path(result["checkpoint"]))
     vision, _ = exporter.export(tmp_path / "onnx")
     assert "QuantizeLinear" in {node.op_type for node in onnx.load(str(vision)).graph.node}

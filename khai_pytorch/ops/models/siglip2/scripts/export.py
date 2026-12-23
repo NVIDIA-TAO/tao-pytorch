@@ -1,9 +1,9 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""Fixed-resolution ONNX export (the shared ``Exporter``) and explicit TensorRT engine builds from staged inputs."""
+"""Fixed-resolution ONNX export (the shared ``Exporter``): the graphs and ``export.json``. Engines are built from
+them by the deploy stack, which reads only those files.
+"""
 import json
-import shutil
-import subprocess
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -18,7 +18,6 @@ except ImportError:
 
 from khai_pytorch.ops.components.exporter import Exporter
 from khai_pytorch.ops.components.exporter import ExportSpec
-from khai_pytorch.ops.models.siglip2.utils.experiment import required_path
 
 
 # PIL resampling filters (``image_processor.resample``) -> export.json interpolation names.
@@ -96,21 +95,31 @@ class SigLIP2Exporter(Exporter):
         tokens = torch.zeros(image.shape[0], self.config["model"]["text_max_length"], dtype=torch.long, device=image.device)
         mask = torch.ones_like(tokens)
         steps = {"image": self._image_preprocess(), "text": self._text_preprocess(target)}
-        space = self.pack.data_enhancer.embedding_space()
+        space = self.pack.embedder.embedding_space()
         embedding = {"image": {"id": space, "output": "image_embedding", "normalized": True},
                      "text": {"id": space, "output": "text_embedding", "normalized": True}}
+        task = self.pack.manifest["tasks"][0]
+        # Inferencer.postprocess only casts the pooled embedding: normalization is in-graph, so each embedding
+        # output is its prediction field verbatim ("in_graph").
+        postprocess = {"image": [{"output": {"embedding": "image_embedding"}, "carries": task, "decode": "in_graph"}],
+                       "text": [{"output": {"embedding": "text_embedding"}, "carries": task, "decode": "in_graph"}]}
         if options["encoder_type"] == "separate":
             return [ExportSpec(VisionExport(model, pixels), (image,), ["image"], ["image_embedding"],
                                target.stem + "_vision.onnx", name="vision", roles=ROLES,
-                               preprocess=(steps["image"],), embeddings=(embedding["image"],)),
+                               preprocess=(steps["image"],), embeddings=(embedding["image"],),
+                               postprocess=postprocess["image"]),
                     ExportSpec(TextExport(model), (tokens, mask), ["input_ids", "attention_mask"], ["text_embedding"],
                                target.stem + "_text.onnx", name="text", roles=ROLES,
-                               preprocess=(steps["text"],), embeddings=(embedding["text"],))]
+                               preprocess=(steps["text"],), embeddings=(embedding["text"],),
+                               postprocess=postprocess["text"])]
         return [ExportSpec(CombinedExport(model, pixels), (image, tokens, mask), ["image", "input_ids", "attention_mask"],
                            ["image_embedding", "text_embedding", "logit_scale", "logit_bias"], target.name,
                            static_outputs=("logit_scale", "logit_bias"), roles=ROLES,
                            preprocess=(steps["image"], steps["text"]),
-                           embeddings=(embedding["image"], embedding["text"]))]
+                           embeddings=(embedding["image"], embedding["text"]),
+                           # the image side only: a combined engine's text inputs have no dataset source and
+                           # a second entry would overwrite the same "embedding" field
+                           postprocess=postprocess["image"])]
 
     def _image_input(self, model: nn.Module) -> tuple[torch.Tensor, nn.Module | None]:
         """The example image and its in-graph conversion: uint8 pixels and ``Normalize`` (``export.image_input``
@@ -166,64 +175,3 @@ def export_onnx(pack: Any, output: Path) -> list[Path]:
     if onnx is None:
         raise ImportError("ONNX export requires the optional onnx package")
     return pack.export(output)
-
-
-def engine_command(config: dict[str, Any], executable: str) -> list[str]:
-    """Build TensorRT 10 trtexec arguments from the actual ONNX input shapes."""
-    if onnx is None:
-        raise ImportError("TensorRT build preparation requires the optional onnx package")
-    options = config["gen_trt_engine"]
-    source = required_path(options["onnx_file"], "gen_trt_engine.onnx_file")
-    if not options["trt_engine"] or options["trt_engine"] == "???":
-        raise ValueError("Set gen_trt_engine.trt_engine to an output file")
-    trt = options["tensorrt"]
-    sizes = [trt[key + "_batch_size"] for key in ("min", "opt", "max")]
-    if sizes != sorted(sizes):
-        raise ValueError("TensorRT batch sizes must satisfy min <= opt <= max")
-    command = [executable, f"--onnx={source}", f"--saveEngine={options['trt_engine']}", "--skipInference",
-               f"--device={options['gpu_id']}", f"--memPoolSize=workspace:{trt['workspace_size']}"]
-    graph = onnx.load(str(source), load_external_data=False).graph
-    profiles = [[], [], []]
-    for value in graph.input:
-        shape = [dim.dim_value for dim in value.type.tensor_type.shape.dim]
-        if not shape or any(size <= 0 for size in shape[1:]):
-            raise ValueError("Only the ONNX batch dimension may be dynamic")
-        if shape[0] > 0:
-            if options["batch_size"] > 0 and options["batch_size"] != shape[0]:
-                raise ValueError("Requested batch_size disagrees with the static ONNX batch")
-            continue
-        for profile, batch in zip(profiles, sizes):
-            selected = options["batch_size"] if options["batch_size"] > 0 else batch
-            profile.append(value.name + ":" + "x".join(map(str, [selected, *shape[1:]])))
-    for name, profile in zip(("min", "opt", "max"), profiles):
-        if profile:
-            command.append(f"--{name}Shapes=" + ",".join(profile))
-    if trt["data_type"] == "fp16":
-        command.append("--fp16")
-    if trt["layers_precision"]:
-        command += ["--precisionConstraints=obey", "--layerPrecisions=" + ",".join(trt["layers_precision"])]
-    if options["timing_cache"]:
-        command.append(f"--timingCacheFile={options['timing_cache']}")
-    if options["verbose"]:
-        command.append("--verbose")
-    return command
-
-
-def generate_engine(config: dict[str, Any]) -> Path:
-    """Run an installed trtexec and require its nonempty engine output; never install CUDA tools."""
-    executable = shutil.which("trtexec")
-    if executable is None:
-        raise RuntimeError("TensorRT engine generation requires trtexec in PATH")
-    command = engine_command(config, executable)
-    destination = Path(config["gen_trt_engine"]["trt_engine"])
-    if destination.exists():
-        raise FileExistsError(destination)
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        subprocess.run(command, check=True)
-        if not destination.is_file() or not destination.stat().st_size:
-            raise RuntimeError("trtexec did not produce a nonempty engine")
-    except BaseException:
-        destination.unlink(missing_ok=True)
-        raise
-    return destination

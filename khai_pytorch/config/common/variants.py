@@ -8,7 +8,7 @@ from typing import Any, Generic, TypeVar
 from pydantic import Field, GetCoreSchemaHandler
 from pydantic_core import CoreSchema, core_schema
 
-from khai.core.cv.schema.common import Document, Positive, Text
+from khai.core.cv.api import Document, Positive, Text
 
 
 class ModelVariant(Document):

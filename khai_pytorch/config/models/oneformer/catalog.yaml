@@ -14,9 +14,7 @@ operations:
 - predict
 - evaluate
 - train
-- analyze
 - embed
-- mine
 - infer
 entry: pack:OneFormerPack
 requirements:
@@ -30,6 +28,7 @@ requirements:
   - PIL
   - numpy
 supports_epochs: true
+epochs_path: train.epochs
 license: Apache-2.0 (NVIDIA TAO PyTorch port); released OneFormer weights MIT (SHI Labs); see LICENSE
 family: oneformer
 parameter_count: null

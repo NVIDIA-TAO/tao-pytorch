@@ -17,8 +17,8 @@ from khai_pytorch.config.common.fields import (
     Tunable,
     WeightDecay,
 )
-from khai.core.cv.schema.common import Fraction, Positive, PositiveFloat
-from khai.core.cv.vocab import Name
+from khai.core.cv.api import Fraction, Positive, PositiveFloat
+from khai.core.cv.api import Name
 
 
 class SegFormerLRPolicy(Name):

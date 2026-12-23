@@ -9,9 +9,8 @@ import sys
 from pathlib import Path
 
 import pytest
-
-from khai.core.cv.config import load_model
-from khai.core.cv.config.models import loader
+from khai.core.cv.config import load_model, loader
+from khai.core.errors import ValidationError
 from khai_pytorch.config.common import common_config
 
 
@@ -60,6 +59,84 @@ def test_model_specific_constraints_are_preserved():
         load_model("siglip2-pas", {"model": {"lora": {"vision": {"rank": 2, "alpha": 8, "device": "cuda"}}}})
 
 
+DATA_METHOD_FIELD_PREFIXES = ("gap_", "mining_")
+DATA_METHOD_FIELD_NAMES = {"gap_options", "vocab_dir"}
+
+
+def _property_names(node):
+    """Every field name of every object nested in a JSON schema (``properties`` anywhere)."""
+    for key, value in node.items():
+        if key == "properties" and isinstance(value, dict):
+            yield from value
+        if isinstance(value, dict):
+            yield from _property_names(value)
+        elif isinstance(value, list):
+            for item in value:
+                if isinstance(item, dict):
+                    yield from _property_names(item)
+
+
+@pytest.mark.parametrize(
+    "model_id",
+    ["dinov3", "mask-grounding-dino", "oneformer", "segformer", "siglip2", "siglip2-pas"],
+)
+def test_no_model_config_field_names_a_data_method_setting(model_id):
+    """Analysis/mining settings are the data gear's: no model config field is ``gap_options``,
+    ``vocab_dir`` or starts ``gap_`` / ``mining_``."""
+    schema = loader._configuration(model_id).ExperimentConfig.model_json_schema()
+    offenders = {name for name in _property_names(schema)
+                 if name in DATA_METHOD_FIELD_NAMES
+                 or name.startswith(DATA_METHOD_FIELD_PREFIXES)}
+    assert offenders == set(), f"{model_id}: {sorted(offenders)}"
+
+
+def test_a_legacy_gap_options_key_still_loads():
+    """A stored config written while ``gap_options`` was a field still loads through the gates:
+    the published ``legacy`` declares the drop, ``load_model`` applies it before the schema."""
+    recipe = loader.model_recipe("siglip2-pas")
+    assert recipe["legacy"] == [
+        {"drop": "gap_options", "reason": "data-method settings moved to the methods' params"},
+        {"rename": "mining", "to": "scoring",
+         "reason": "the scoring configuration section was renamed from mining"},
+        {"drop": "train.pa_loss_weight", "reason": "PA-loss placeholder; never read"},
+        {"drop": "train.pa_margin", "reason": "PA-loss placeholder; never read"},
+        {"drop": "train.pa_inverse_temperature", "reason": "PA-loss placeholder; never read"},
+        {"drop": "train.pa_top_ratio", "reason": "PA-loss placeholder; never read"},
+    ]
+    config = load_model("siglip2-pas", {"gap_options": {"vocab_dir": "/data/vocab"}})
+    assert "gap_options" not in config
+
+
+def test_a_legacy_pa_loss_key_still_loads():
+    """A stored config written while the never-read PA-loss placeholders were fields still loads:
+    the published ``legacy`` declares each drop."""
+    config = load_model(
+        "siglip2-pas",
+        {"train": {"pa_loss_weight": None, "pa_margin": None,
+                   "pa_inverse_temperature": None, "pa_top_ratio": None}})
+    assert "pa_loss_weight" not in config["train"]
+
+
+def test_a_legacy_khai_deft_key_still_loads():
+    """A stored config written while the never-read ``KHAI_DEFT_*`` controls were fields still
+    loads: the published ``legacy`` declares each drop."""
+    recipe = loader.model_recipe("mask-grounding-dino")
+    assert {entry["drop"] for entry in recipe["legacy"]} >= {
+        "train_env.KHAI_DEFT_MINING_THRESHOLD", "train_env.KHAI_DEFT_HARD_THRESHOLD",
+        "train_env.KHAI_DEFT_ITERATION", "train_env.KHAI_DEFT_ITERATIONS_TOTAL"}
+    config = load_model(
+        "mask-grounding-dino",
+        {"train_env": {"KHAI_DEFT_MINING_THRESHOLD": "0.7", "KHAI_DEFT_HARD_THRESHOLD": "0.3",
+                       "KHAI_DEFT_ITERATION": "1", "KHAI_DEFT_ITERATIONS_TOTAL": "1"}})
+    assert "KHAI_DEFT_MINING_THRESHOLD" not in config["train_env"]
+
+
+def test_an_undeclared_unknown_config_key_is_still_refused():
+    """Only declared legacy keys drop: an unknown field is still a schema violation."""
+    with pytest.raises(ValidationError):
+        load_model("siglip2-pas", {"vocab_dir": "/data/vocab"})
+
+
 def test_model_package_classes_carry_the_model_prefix():
     """Every class defined in a model package (except ExperimentConfig) starts with the model prefix."""
     prefixes = {
@@ -94,7 +171,7 @@ def test_model_packages_follow_the_role_layout():
     for model_id, module in loader._configurations().items():
         package = Path(module.__file__).parent
         files = {entry.name for entry in package.iterdir() if entry.is_file()}
-        required = expected | ({"mining.py"} if model_id == "siglip2" else set())
+        required = expected | ({"scoring.py"} if model_id == "siglip2" else set())
         assert files == required, f"{model_id}: {sorted(files ^ required)}"
 
 
@@ -120,7 +197,7 @@ def test_discovered_models_cover_the_catalog(catalog_models):
         "khai_pytorch.config.models.segformer.default_config",
         "khai_pytorch.config.models.oneformer.default_config",
         "khai_pytorch.config.models.mask_grounding_dino.default_config",
-        "khai.core.cv.config.models.loader",
+        "khai.core.cv.config.loader",
     ],
 )
 def test_configuration_import_order_needs_no_file_reads_or_model_frameworks(module):
@@ -134,7 +211,7 @@ from pathlib import Path
 from unittest.mock import patch
 PKG_ROOT = Path(importlib.util.find_spec("khai_pytorch").origin).parent
 CORE_ROOT = Path(importlib.util.find_spec("khai.core").origin).parent
-NON_PACKAGE = {".venv", ".venv-ops", "tests", "docs", "docker", "skills", ".agents", ".claude",
+NON_PACKAGE = {".venv", ".venv-ops", "tests", "docs", "docker", ".agents", ".claude",
                "build", "dist", "__pycache__", ".pytest_cache", ".import_linter_cache"}
 read_text = Path.read_text
 def checked_read(path, *args, **kwargs):
@@ -148,9 +225,16 @@ def checked_read(path, *args, **kwargs):
                 continue
             raise AssertionError(f'Import read package data: {path}')
     return read_text(path, *args, **kwargs)
+# ``defaults.load()`` checks the request's gear workflows against the installed declarations, so the
+# declaration registry's leaf modules are allowed; the workflow engine (``definitions``, ``validate``,
+# ``build``, ...) and the catalog reader stay out of a configuration import.
+DECLARATION_LEAVES = {'khai.core.cv.workflows', 'khai.core.cv.workflows.declarations',
+                      'khai.core.cv.workflows.steps'}
 class RejectOptionalImports(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
-        if fullname.startswith(('khai.core.cv.catalog', 'khai.core.cv.workflows')):
+        if fullname.startswith('khai.core.cv.catalog') or (
+                fullname.startswith('khai.core.cv.workflows')
+                and fullname not in DECLARATION_LEAVES):
             raise AssertionError(fullname)
         forbidden = {'torch', 'transformers', 'omegaconf', 'hydra'}
         dotted = {'khai.op', 'khai.harness'}
@@ -163,8 +247,8 @@ with patch.object(Path, 'read_text', checked_read):
 from khai.core.cv.config import installed, load_model
 from khai.core.cv.defaults import load
 from khai_pytorch.config import CONFIG
-assert load_model('siglip2-pas')['device'] == 'cuda'  # khai's built-in model
 with installed(CONFIG):  # this repository's models are declared only where its suites need them
+    assert load_model('siglip2-pas')['device'] == 'cuda'
     assert load_model('siglip2')['device'] == 'cuda'
 assert load()['planner']['selection']['k'] == 3
 """

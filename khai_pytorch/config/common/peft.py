@@ -6,8 +6,8 @@ from typing import Annotated
 
 from pydantic import Field
 
-from khai.core.cv.schema.common import Count, Document, Fraction, Positive, PositiveFloat
-from khai.core.cv.vocab import Name
+from khai.core.cv.api import Count, Document, Fraction, Positive, PositiveFloat
+from khai.core.cv.api import Name
 
 
 class TowerMode(Name):

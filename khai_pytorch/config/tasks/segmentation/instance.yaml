@@ -1,0 +1,38 @@
+# Instance segmentation: the task contract (schema: khai.core.cv.schema.tasks.TaskProfile). Scoring: khai.op/tasks/segmentation/instance/
+id: segmentation.instance.v1
+category: segmentation
+title: Instance segmentation
+description: Segment every object of a fixed class vocabulary with its own class-labelled mask.
+annotation:
+  data_format: instance.coco-masks
+  description: 'Per image: objects with class_id and a COCO RLE mask at original resolution; iscrowd objects are matched but
+    never counted as missed.'
+  prediction: '{"instances": [{"class_id", "score": 0..1, "mask": bool array (H, W) or COCO RLE}]}'
+  row_schema:
+    type: object
+    required: [file_name, annotations]
+    properties:
+      file_name: {type: string}
+      annotations:
+        type: array
+        items:
+          type: object
+          required: [class_id, mask]
+          properties:
+            class_id: {type: [integer, string]}
+            mask: {type: object, required: [size, counts]}
+            iscrowd: {type: boolean}
+metrics:
+- id: mask_map
+  description: COCO mask AP averaged over IoU 0.50:0.95 and classes with ground truth.
+  direction: maximize
+  unit: fraction
+  aggregation: dataset precision-recall per class and threshold
+  bounds: [0, 1]
+- id: mask_map_50
+  description: COCO mask AP at IoU 0.50.
+  direction: maximize
+  unit: fraction
+  aggregation: dataset precision-recall per class
+  bounds: [0, 1]
+protocol: khai-coco-mask-map.v1

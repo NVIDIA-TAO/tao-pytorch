@@ -4,14 +4,14 @@
 """Package discovery for the ``khai_pytorch`` distribution; every other setting is in pyproject.toml.
 
 This folder is both the project root and the import package ``khai_pytorch``, so its packages are
-found here and published under the ``khai_pytorch.`` prefix. Tests, docs, docker, the skills' data
+found here and published under the ``khai_pytorch.`` prefix. Tests, docs, docker, the agent skills' data
 and the agent-skill links are not packages, and this script is not a module of the package.
 """
 
 from setuptools import find_packages, setup
 from setuptools.command.build_py import build_py
 
-NOT_PACKAGED = ["tests", "tests.*", "docs", "docs.*", "docker", "docker.*", "skills", "skills.*",
+NOT_PACKAGED = ["tests", "tests.*", "docs", "docs.*", "docker", "docker.*",
                 "build", "build.*"]
 
 

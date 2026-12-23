@@ -2,16 +2,22 @@
 # SPDX-License-Identifier: Apache-2.0
 """Typed Mask Grounding DINO configuration and generated validation schema."""
 
+from typing import ClassVar
+
 from pydantic import Field
 
-from khai_pytorch.config.common.common_config import ImageNormalizationConfig, RuntimeConfig
+from khai_pytorch.config.common.common_config import (
+    ImageNormalizationConfig,
+    RuntimeConfig,
+    TaskOptionsConfig,
+)
 from khai_pytorch.config.common.fields import Seed
 from khai_pytorch.config.models.mask_grounding_dino.model import MaskGroundingDinoModelConfig
 from khai_pytorch.config.models.mask_grounding_dino.train import (
     MaskGroundingDinoTrainConfig,
     MaskGroundingDinoTrainEnvironmentConfig,
 )
-from khai.core.cv.schema.common import Fraction, Positive
+from khai.core.cv.api import Fraction, Positive
 
 
 class ExperimentConfig(RuntimeConfig, ImageNormalizationConfig):
@@ -49,3 +55,15 @@ class ExperimentConfig(RuntimeConfig, ImageNormalizationConfig):
         default=100,
         description="Maximum decoded predictions, capped by query count.",
     )
+
+    # The declared drop/rename list the published configuration carries: stored configs written
+    # while the worker environment carried the four never-read ``KHAI_DEFT_*`` controls still
+    # load — every gate drops the keys before validating
+    # (``khai.core.cv.config.paths.upgrade_config``).
+    LEGACY: ClassVar[list[dict[str, str]]] = [
+        *TaskOptionsConfig.LEGACY,
+        {"drop": "train_env.KHAI_DEFT_MINING_THRESHOLD", "reason": "never read"},
+        {"drop": "train_env.KHAI_DEFT_HARD_THRESHOLD", "reason": "never read"},
+        {"drop": "train_env.KHAI_DEFT_ITERATION", "reason": "never read"},
+        {"drop": "train_env.KHAI_DEFT_ITERATIONS_TOTAL", "reason": "never read"},
+    ]

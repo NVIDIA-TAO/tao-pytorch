@@ -20,20 +20,21 @@ the resume hooks (``training_state``, ``load_training_state``, ``check_resume``)
 A run of ``world_size() > 1`` processes outside a launcher starts them with torchrun under this process
 (``khai_pytorch.ops.lightning.launch``), which stays the Job's only progress writer.
 """
+import os
+import random
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-import os
 from pathlib import Path
-import random
 from typing import Any
 
-from khai.core.cv.loading import load
-from khai.core.cv.schema.packs import OutputFile
-from khai.core.cv.vocab import Operation
-from khai.op.components.base import Component, UnsupportedOperation
+from khai.core.cv.api import load
+from khai.core.cv.api import OutputFile
+from khai.op.api import Component, UnsupportedOperation
+
+from khai_pytorch.ops.names import StackOperation
 
 TRAINING_LOG = OutputFile.TRAINING_LOG.value
-TRAIN_PHASE = Operation.TRAIN.value   # the progress phase of the training loop
+TRAIN_PHASE = StackOperation.TRAIN   # the progress phase of the training loop
 
 
 @dataclass(frozen=True)

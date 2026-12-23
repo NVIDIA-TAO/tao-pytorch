@@ -10,7 +10,7 @@ from khai_pytorch.config.common.peft import (
     LoRAMergeTower,
 )
 from khai_pytorch.config.common.variants import ModelVariant, VariantRegistry
-from khai.core.cv.schema.common import Document, Positive, Text
+from khai.core.cv.api import Document, Positive, Text
 
 
 class SigLIP2Variant(ModelVariant):

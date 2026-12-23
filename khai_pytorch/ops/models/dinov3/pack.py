@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""DINOv3 as a KHAI model pack: a retrieval image encoder (evaluate, analyze, embed, mine) that fine-tunes (train)."""
+"""DINOv3 as a KHAI model pack: a retrieval image encoder (evaluate, embed) that fine-tunes (train)."""
 import torch
 
 from khai_pytorch.ops.models.dinov3.model import build_encoder
@@ -16,7 +16,7 @@ class DINOv3Pack(ModelPack):
     inferencer_class = ".scripts.inference:DINOv3Inferencer"
     evaluator_class = ".scripts.evaluate:DINOv3Evaluator"
     trainer_class = ".scripts.train:DINOv3Trainer"
-    data_enhancer_class = ".scripts.enhance:DINOv3DataEnhancer"
+    embedder_class = ".scripts.embed:DINOv3Embedder"
     device = None
 
     def build_model(self, checkpoint):

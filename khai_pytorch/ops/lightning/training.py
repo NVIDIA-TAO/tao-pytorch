@@ -27,8 +27,8 @@ from pytorch_lightning.strategies import DDPStrategy
 from pytorch_lightning.trainer.states import TrainerStatus
 import torch
 
-from khai.core.cv.schema.packs import OutputFile
-from khai.core.cv.vocab import Device
+from khai.core.cv.api import OutputFile
+from khai.core.cv.api import Device
 from khai_pytorch.ops.lightning import loggers as tracking
 from khai_pytorch.ops.lightning.data import process_rank
 from khai_pytorch.ops.lightning.module import KhaiLightningModule

@@ -9,7 +9,7 @@ and ``export`` writes its Q/DQ graphs with no step of their own.
 The file is an uncompressed zip, told apart from other checkpoints by its member names (a Job's inputs have no
 suffix):
 
-- ``khai-quantized.json``: ``format``, ``dtype`` and ``quantization`` (the ``components.Quantized`` fields: precision,
+- ``khai-quantized.json``: ``format``, ``dtype`` and ``quantization`` (the ``khai_pytorch.contracts.Quantized`` fields: precision,
   method, tool, excluded patterns, calibration ...), readable without torch;
 - ``model.pt``: ``torch.save`` of ``{"state_dict", "modelopt_state"}`` (``modelopt_state`` is None for FP16).
 
@@ -25,7 +25,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
-from khai.core.cv.loading import load, optional_module
+from khai.core.cv.api import load, optional_module
 
 FORMAT = "khai.quantized-checkpoint.v1"
 METADATA_MEMBER = "khai-quantized.json"

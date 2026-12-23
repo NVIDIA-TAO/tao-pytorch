@@ -7,16 +7,11 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from khai_pytorch.config.models.siglip2.mining import SigLIP2PromptBank as PromptBank
-from khai_pytorch.config.models.siglip2.mining import SigLIP2PromptGroup as PromptGroup
-from khai.core.cv.schema.methods.mining import HybridMiningParams, UncertaintyPolicy
-from khai.core.cv.schema.mining import (
-    ImageMiningRequest,
-    ImageSample,
-    PredictionSemantics,
-    SampleIdentity,
-)
-
+from khai.core.cv.schema.mining import HybridMiningParams, SampleIdentity
+from khai_pytorch.config.common.scoring import PredictionSemantics, UncertaintyPolicy
+from khai_pytorch.config.models.siglip2.scoring import SigLIP2PromptBank as PromptBank
+from khai_pytorch.config.models.siglip2.scoring import SigLIP2PromptGroup as PromptGroup
+from khai_pytorch.contracts import ImageMiningRequest, ImageSample
 from khai_pytorch.ops.models.siglip2.utils.mining_scoring import (
     PasPromptScorer,
     PredictionFeatures,
@@ -24,18 +19,17 @@ from khai_pytorch.ops.models.siglip2.utils.mining_scoring import (
 
 torch = pytest.importorskip("torch")
 pytest.importorskip("transformers")
+from khai.op.cli import main
+from khai.op.loader import discover, load_entry, load_manifest, merge, pack_config
+from khai.op.mining import ScoreFiles, read_scores
+from khai_pytorch.ops.models.siglip2.scripts.mining import (
+    ScoringRequest,
+    SigLIP2Miner,
+    SigLIP2MiningEncoder,
+)
 from PIL import Image
 from siglip2_support import legacy_checkpoint, single_thread, staged_model  # noqa: F401
-from support import job_values, resolved
-
-from khai.op.cli import main
-from khai.op.datasets import DatasetKind
-from khai.op.jobs import JobContext, bind
-from khai.op.jobs.jobs import JobArtifacts
-from khai.op.loader import discover, load_entry, load_manifest, merge, pack_config
-from khai_data_services.ops.mine import MineOp
-from khai_data_services.ops.services import snapshot_dataset
-from khai_pytorch.ops.models.siglip2.scripts.mining import SigLIP2Miner, SigLIP2MiningEncoder
+from support import hybrid_values
 
 
 def configured_pack(staged, model_id="siglip2-pas", overrides=None):
@@ -161,7 +155,7 @@ def test_batches_are_bounded_and_cancellation_stops_before_next_forward(staged_m
     assert batches == [2]
 
 
-def test_real_image_to_mining_selects_measured_most_uncertain_sample(staged_model, tmp_path):
+def test_real_image_scores_carry_the_measured_uncertainty_of_every_sample(staged_model, tmp_path):
     encoder = SigLIP2MiningEncoder(configured_pack(staged_model), staged_model.checkpoint)
     rows = []
     for key, color in [("a", (255, 0, 0)), ("b", (0, 0, 255))]:
@@ -173,17 +167,17 @@ def test_real_image_to_mining_selects_measured_most_uncertain_sample(staged_mode
                                   semantics=PredictionSemantics.EXCLUSIVE)], uncertainty=UncertaintyPolicy(temperature=1, entropy_weight=.5, margin_weight=.5, disagreement_weight=0), view_names=())
     scorer = PasPromptScorer(encoder, bank)
     evidence = scorer.score(PredictionFeatures(encoder.encode_images([row.path for row in rows], lambda: None)))
-    expected = sorted(zip(rows, evidence), key=lambda pair: (-pair[1].uncertainty, pair[0].identity.sample_id))[0][0]
     policy = HybridMiningParams(max_samples=1, neighbors_per_query=1, candidate_multiplier=1, min_similarity=.8, hard_min_similarity=.6, similarity_step=.1, duplicate_similarity=.9999, exploration_fraction=1., diversity_weight=0., chunk_size=2)
-    result = SigLIP2Miner(encoder, scorer).mine(ImageMiningRequest(pool=rows, failure_queries=[]), policy)
-    assert result.matches[0].sample_id == expected.identity.sample_id
-    assert result.matches[0].reason == "uncertainty_exploration"
-    assert result.evidence[result.matches[0].sample_id].context_id == scorer.context_id
+    batch = SigLIP2Miner(encoder, scorer).score(ScoringRequest(ImageMiningRequest(pool=rows, failure_queries=[]), policy))
+    assert [sample.identity.sample_id for sample in batch.candidates] == ["a", "b"]
+    assert [sample.evidence for sample in batch.candidates] == list(evidence)
+    assert evidence[0].uncertainty != evidence[1].uncertainty
+    assert (batch.prediction_model_id, batch.evidence_context_id) == (encoder.model_id, scorer.context_id)
 
 
 @pytest.mark.parametrize("model_id", ["siglip2", "siglip2-pas"])
-def test_hybrid_mining_cli_writes_selection_and_evidence(staged_model, tmp_path, capsys, model_id):
-    """Real tiny fixed/NaFlex models exercise native mining, shared params and JSON artifacts."""
+def test_score_cli_writes_scores_and_evidence(staged_model, tmp_path, capsys, model_id):
+    """Real tiny fixed/NaFlex models exercise native scoring, shared params and the score files."""
     proxy, pool = [], []
     rng = np.random.default_rng(7)
     for index in range(10):
@@ -191,10 +185,11 @@ def test_hybrid_mining_cli_writes_selection_and_evidence(staged_model, tmp_path,
         Image.fromarray(rng.integers(0, 256, (12, 8, 3), dtype=np.uint8)).save(tmp_path / name)
         row = {"sample_id": str(index), "file_name": name, "identity": str(index % 2)}
         (proxy if index < 4 else pool).append(row)
-    data, candidates, config, values = [tmp_path / name for name in
-                                      ("proxy.jsonl", "pool.jsonl", "config.json", "values.json")]
+    data, candidates, config, values, queries = [tmp_path / name for name in
+                                               ("proxy.jsonl", "pool.jsonl", "config.json", "values.json", "queries.json")]
     data.write_text("".join(json.dumps(row) + "\n" for row in proxy))
     candidates.write_text("".join(json.dumps(row) + "\n" for row in pool))
+    queries.write_text(json.dumps(["1", "3"]))
     settings = staged_model.configuration()
     settings["model_name"] = model_id
     prompts = PromptBank(
@@ -203,33 +198,26 @@ def test_hybrid_mining_cli_writes_selection_and_evidence(staged_model, tmp_path,
         uncertainty=UncertaintyPolicy(temperature=1., entropy_weight=.5, margin_weight=.5,
                                       disagreement_weight=0.), view_names=(),
     )
-    settings["mining"] = {"prompts": prompts.model_dump(mode="json")}
+    settings["scoring"] = {"prompts": prompts.model_dump(mode="json")}
     config.write_text(json.dumps(settings))
-    values.write_text(json.dumps(job_values({"methods": {"mining": {
-        "default": "hybrid_mining", "hybrid_mining": {
-            "exploration_fraction": 1., "max_samples": 2, "duplicate_similarity": 1.,
-        },
-    }}})))
-    args = ["mine", "--model", model_id, "--checkpoint", str(staged_model.checkpoint),
+    values.write_text(json.dumps(hybrid_values(exploration_fraction=1., max_samples=2, duplicate_similarity=1.)))
+    args = ["score", "--model", model_id, "--checkpoint", str(staged_model.checkpoint),
             "--data", str(data), "--images", str(tmp_path), "--pool", str(candidates),
             "--pool-images", str(tmp_path), "--config", str(config), "--values", str(values),
-            "--top-k", "1", "--max-samples", "2", "--similarity-threshold", "0.85"]
-    output = tmp_path / "mined"
+            "--queries", str(queries), "--top-k", "1", "--max-samples", "2", "--similarity-threshold", "0.85"]
+    output = tmp_path / "scored"
     assert main([*args, "--output", str(output)]) == 0
     result = json.loads((output / "result.json").read_text())
-    selection = json.loads((output / result["selection"]).read_text())
-    assert result["count"] == 2
-    assert selection["schema_version"] == 1
-    assert {match["reason"] for match in selection["matches"]} == {"uncertainty_exploration"}
-    assert len(selection["evidence"]) == 2
-    assert selection["summary"]["policy"]["exploration_fraction"] == 1.
-    assert selection["summary"]["policy"]["neighbors_per_query"] == 1
-    assert selection["summary"]["policy"]["min_similarity"] == .85
-    settings["mining"]["prompts"] = None
+    scores = read_scores(ScoreFiles.inside(output))
+    assert (result["count"], result["scores"]) == (6, "mining_scores.json")
+    assert [sample.identity.sample_id for sample in scores.queries] == ["1", "3"]
+    assert all(sample.evidence.context_id == scores.evidence_context_id for sample in scores.candidates)
+    assert all("color" in sample.evidence.diagnostics for sample in scores.candidates)
+    settings["scoring"]["prompts"] = None
     config.write_text(json.dumps(settings))
-    with pytest.raises(ValueError, match="config.mining.prompts"):
+    with pytest.raises(ValueError, match="config.scoring.prompts"):
         main([*args, "--output", str(tmp_path / "missing-prompts")])
-    assert not (tmp_path / "missing-prompts" / "selection.json").exists()
+    assert not (tmp_path / "missing-prompts" / "mining_scores.json").exists()
     capsys.readouterr()
 
 
@@ -241,13 +229,12 @@ def test_mining_images_and_views_cannot_escape_staged_root(staged_model, tmp_pat
     """The model adapter rejects escaping paths before any image or view is opened."""
     pack = configured_pack(staged_model)
     with pytest.raises(ValueError, match="escapes its staged image root"):
-        pack.data_enhancer._mining_sample({"sample_id": "candidate", **row}, tmp_path)
+        pack.embedder._mining_sample({"sample_id": "candidate", **row}, tmp_path)
 
 
 # Hybrid params for text seeds: a tiny random model's cosines are anywhere in [-1, 1].
-TEXT_SEED_MINING = {"methods": {"mining": {"default": "hybrid_mining", "hybrid_mining": {
-    "exploration_fraction": 0., "max_samples": 3, "min_similarity": -.9, "hard_min_similarity": -1.,
-    "duplicate_similarity": 1.}}}}
+TEXT_SEED_MINING = hybrid_values(exploration_fraction=0., max_samples=3, min_similarity=-.9, hard_min_similarity=-1.,
+                                 duplicate_similarity=1.)
 
 
 def paired_retrieval_rows(root):
@@ -272,38 +259,6 @@ def paired_retrieval_rows(root):
     return proxy, pool
 
 
-def test_the_mine_operation_mines_a_selection_of_the_pool_as_a_job_component(staged_model, tmp_path):
-    """``mine.<model>`` (``MineOp``) runs the native hybrid mine over snapshots: the selected rows are the pool's,
-    unchanged, and an excluded sample is never selected.
-    """
-    images = tmp_path / "images"
-    images.mkdir()
-    proxy, pool = paired_retrieval_rows(images)
-    artifacts = JobArtifacts(tmp_path / "inputs", tmp_path / "outputs")
-    snapshots = {}
-    for role, rows in (("proxy", proxy), ("mining_pool", pool)):
-        data = tmp_path / role
-        (data / "images").mkdir(parents=True)
-        for row in rows:
-            (data / "images" / row["file_name"]).write_bytes((images / row["file_name"]).read_bytes())
-        (data / "annotations.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
-        snapshots[role] = snapshot_dataset(artifacts, data, DatasetKind(role, "retrieval.identities"))
-    binding = bind({"model": "siglip2-pas", "pack": str(discover()["siglip2-pas"]),
-                    "config": staged_model.configuration()})
-    request = {"checkpoint": artifacts.put_file(staged_model.checkpoint, "model-checkpoint"),
-               "proxy": snapshots["proxy"], "pool": snapshots["mining_pool"], "heldout": [], "exclude": [["p6"]]}
-    workspace = tmp_path / "work"
-    workspace.mkdir()
-    result = MineOp(binding).invoke_with_context(
-        request, JobContext(artifacts, workspace, resolved=resolved(TEXT_SEED_MINING)))
-    assert 0 < result["count"] <= 3 and "p6" not in result["sample_ids"]
-    by_id = {row["sample_id"]: row for row in pool}
-    manifest = artifacts.path(result["training_manifest"]).read_text().splitlines()
-    assert [json.loads(line) for line in manifest] == [by_id[key] for key in result["sample_ids"]]
-    assert set(result["provenance"]["query_sample_ids"]) <= {"q0", "q1", "q2"}
-    assert result["provenance"]["excluded_sample_ids"] == ["p6"]
-
-
 def test_a_paired_query_row_is_embedded_from_its_caption(staged_model, tmp_path):
     """A ``role: query`` row with a caption is a text query; gallery and role-less rows stay images."""
     pack = configured_pack(staged_model)
@@ -317,25 +272,27 @@ def test_a_paired_query_row_is_embedded_from_its_caption(staged_model, tmp_path)
         assert "pixel_values" in pack.data.load_sample({**paired, **role}, tmp_path)
 
 
-def test_hybrid_mining_seeds_failing_caption_queries_as_text(staged_model, tmp_path, capsys):
-    """Failing paired query rows become text seeds (their captions) in the model's joint space. Two identities share
-    one caption, so the same ranking cannot put both first: at least one query fails.
+def test_score_seeds_failing_caption_queries_as_text(staged_model, tmp_path, capsys):
+    """Failing paired query rows become text seeds (their captions) in the model's joint space: two queries
+    with one caption over different images get one embedding, and the pool rows stay images.
     """
     proxy, pool = paired_retrieval_rows(tmp_path)
-    data, candidates, config, values = [tmp_path / name for name in
-                                      ("proxy.jsonl", "pool.jsonl", "config.json", "values.json")]
+    data, candidates, config, values, queries = [tmp_path / name for name in
+                                               ("proxy.jsonl", "pool.jsonl", "config.json", "values.json", "queries.json")]
     data.write_text("".join(json.dumps(row) + "\n" for row in proxy))
     candidates.write_text("".join(json.dumps(row) + "\n" for row in pool))
     config.write_text(json.dumps(staged_model.configuration()))
-    values.write_text(json.dumps(job_values(TEXT_SEED_MINING)))
-    output = tmp_path / "mined"
-    assert main(["mine", "--model", "siglip2-pas", "--checkpoint", str(staged_model.checkpoint),
+    values.write_text(json.dumps(TEXT_SEED_MINING))
+    queries.write_text(json.dumps(["q0", "q1", "q2"]))
+    output = tmp_path / "scored"
+    assert main(["score", "--model", "siglip2-pas", "--checkpoint", str(staged_model.checkpoint),
                  "--data", str(data), "--images", str(tmp_path), "--pool", str(candidates),
                  "--pool-images", str(tmp_path), "--config", str(config), "--values", str(values),
-                 "--output", str(output)]) == 0
-    selection = json.loads((output / "selection.json").read_text())
-    queries = {row["sample_id"] for row in proxy if row["role"] == "query"}
-    assert selection["query_sample_ids"] and set(selection["query_sample_ids"]) <= queries
-    assert selection["matches"] and {m["query_sample_id"] for m in selection["matches"]} <= queries
-    assert {m["reason"] for m in selection["matches"]} == {"failure_neighbor"}
+                 "--queries", str(queries), "--output", str(output)]) == 0
+    scores = read_scores(ScoreFiles.inside(output))
+    seeds = {sample.identity.sample_id: sample.embedding for sample in scores.queries}
+    assert sorted(seeds) == ["q0", "q1", "q2"]
+    assert np.allclose(seeds["q0"], seeds["q2"], atol=1e-6) and not np.allclose(seeds["q0"], seeds["q1"], atol=1e-3)
+    assert [sample.identity.sample_id for sample in scores.candidates] == sorted(row["sample_id"] for row in pool)
+    assert all(sample.evidence is None for sample in scores.candidates)   # the policy does not explore
     capsys.readouterr()

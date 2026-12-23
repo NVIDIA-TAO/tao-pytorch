@@ -33,8 +33,7 @@ checkout or compiled attention extension.
 | `scripts/inference.py` | `MgdInferencer`: forward pass and post-processing thresholds into mask + no-target decision; CLI |
 | `scripts/evaluate.py` | `MgdEvaluator`: shared scoring plus target-presence / no-target accuracy diagnostics; CLI |
 | `scripts/train.py` | `MgdTrainer`: Hungarian matching + set criterion with TAO loss weights, AdamW (10x smaller backbone LR), clipping 0.1; CLI |
-| `scripts/analyze.py` | `MgdGapAnalyzer`: shared referring failures plus an expression-length slice; CLI |
-| `scripts/enhance.py` | `MgdDataEnhancer`: text embeddings from the model's BERT + `feat_map` (mean-pooled), mining, pseudo labels for committed masks; CLI |
+| `scripts/embed.py` | `MgdEmbedder`: text embeddings from the model's BERT + `feat_map` (mean-pooled) for mining; CLI |
 | `scripts/setup.py` | Downloads BERT assets, writes the host binding, prints the selfcheck |
 | `pack.py` | `MaskGroundingDinoPack`: names the component subclasses above and builds the model |
 | `config/models/mask_grounding_dino/catalog.yaml` | Identity, operations and requirements; defaults and schema are in `config/models/mask_grounding_dino/` |
@@ -70,14 +69,15 @@ python -m $M.train     --checkpoint model.pth --data annotations.jsonl --images 
 python -m $M.inference --checkpoint model.pth --data rows.jsonl        --images images/ --output pred/ --config config.json
 ```
 
-`khai-op train|evaluate|inference|analyze|embed|mine|pseudo_label --model mask-grounding-dino ...` covers every
-operation, e.g. failure analysis and mining in the model's text-embedding space (`mask-grounding-dino.text.v1`):
+`khai-op train|evaluate|inference|embed --model mask-grounding-dino ...` covers every operation, e.g. the
+embeddings mining selects from, in the model's text-embedding space (`mask-grounding-dino.text.v1`):
 
 ```bash
-khai-op analyze --model mask-grounding-dino --checkpoint model.pth --data proxy.jsonl --images proxy/images --output analyze/ --config config.json
-khai-op mine    --model mask-grounding-dino --checkpoint model.pth --data proxy.jsonl --images proxy/images \
-                --pool pool.jsonl --pool-images mining/images --top-k 5 --max-samples 100 --output mine/ --config config.json
+khai-op embed --model mask-grounding-dino --checkpoint model.pth --data pool.jsonl --images mining/images --output embed/ --config config.json
 ```
+
+Gap analysis, neighbour selection and pseudo-labelling are the data stack's: they read the measurements,
+embeddings and predictions these commands save.
 
 ## Checkpoints
 

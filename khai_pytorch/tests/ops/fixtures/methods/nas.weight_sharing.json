@@ -1,0 +1,10 @@
+{
+  "defaults": {},
+  "schema": {
+    "additionalProperties": false,
+    "description": "Derive a subnet from the teacher's weights by pruning or supernet sampling (experimental).",
+    "properties": {},
+    "title": "WeightSharing",
+    "type": "object"
+  }
+}

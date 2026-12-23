@@ -13,10 +13,10 @@ from typing import Any
 import yaml
 
 from khai_pytorch.ops.components.trainer import TrainingJob
-from khai.op.loader import load_entry, load_manifest, pack_config
+from khai.op.api import load_entry, load_manifest, pack_config
 from khai_pytorch.ops.plugin import PLUGIN
 from khai_pytorch.ops.models.siglip2.dataloader.experiments import read_images, read_pairs
-from khai_pytorch.ops.models.siglip2.scripts.export import export_onnx, generate_engine
+from khai_pytorch.ops.models.siglip2.scripts.export import export_onnx
 from khai_pytorch.ops.models.siglip2.scripts.retrieval import evaluate_pairs, infer_images
 from khai_pytorch.ops.models.siglip2.utils.experiment import required_path
 
@@ -34,7 +34,7 @@ def _output(config: dict[str, Any], operation: str, requested: Path | None) -> P
 def main(argv: Sequence[str] | None = None) -> None:
     """Load inherited defaults/YAML and execute one operation."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=["train", "evaluate", "inference", "export", "gen_trt_engine"])
+    parser.add_argument("operation", choices=["train", "evaluate", "inference", "export"])
     # siglip2-pas is khai's built-in model; base siglip2 resolves only where its configuration is
     # declared (this repository's tests), until it moves to khai.
     parser.add_argument("--model", choices=["siglip2-pas", "siglip2"], default="siglip2-pas")
@@ -49,9 +49,6 @@ def main(argv: Sequence[str] | None = None) -> None:
     pack_dir = PLUGIN.packs_root / args.model.replace("-", "_")
     manifest = load_manifest(pack_dir)
     config = pack_config(manifest, raw)
-    if args.operation == "gen_trt_engine":
-        print(json.dumps({"engine": str(generate_engine(config))}))
-        return
     options = config[args.operation]
     if args.operation in {"evaluate", "inference"}:
         if options["num_gpus"] != 1 or options["num_nodes"] != 1:

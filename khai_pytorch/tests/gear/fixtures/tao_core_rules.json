@@ -1,0 +1,147 @@
+{
+ "compress_result": {
+  "a failed run, its reason": {
+   "no_result": "step short failed"
+  },
+  "a failed run, no reason": {
+   "no_result": "failed"
+  },
+  "a pick that chose nothing is skipped": {
+   "result": {
+    "checkpoint": "file:///cache/int8",
+    "metrics": {
+     "latency_ms": 12.5,
+     "map": 0.76,
+     "memory_mb": 512.0
+    },
+    "model_id": "student-a",
+    "report": "int8 rung of student-a; fit ladder fp16 -> int8 (int8)"
+   }
+  },
+  "a run that needs recovery": {
+   "no_result": "failed"
+  },
+  "an earlier round's pick": {
+   "result": {
+    "checkpoint": "file:///cache/int8",
+    "metrics": {
+     "latency_ms": 12.5,
+     "map": 0.76,
+     "memory_mb": 512.0
+    },
+    "model_id": "student-a",
+    "report": "int8 rung of student-a; fit ladder fp16 -> int8 (int8)"
+   }
+  },
+  "no pick chose": {
+   "result": {
+    "checkpoint": "file:///cache/int8",
+    "metrics": {
+     "latency_ms": 12.5,
+     "map": 0.76,
+     "memory_mb": 512.0
+    },
+    "model_id": "student",
+    "report": "int8 rung of student; fit ladder fp16 -> int8 (int8)"
+   }
+  },
+  "no round": {
+   "result": {
+    "checkpoint": "file:///cache/int8",
+    "metrics": {
+     "latency_ms": 12.5,
+     "map": 0.76,
+     "memory_mb": 512.0
+    },
+    "model_id": "student",
+    "report": "int8 rung of student; fit ladder fp16 -> int8 (int8)"
+   }
+  },
+  "no student, no reason": {
+   "no_result": "no student"
+  },
+  "no student, the run's reason": {
+   "no_result": "pareto_converged"
+  },
+  "the gate holds: the bound model": {
+   "result": {
+    "checkpoint": "file:///cache/int8",
+    "metrics": {
+     "latency_ms": 12.5,
+     "map": 0.76,
+     "memory_mb": 512.0
+    },
+    "report": "int8 rung of teacher; fit ladder fp16 -> int8 (int8)"
+   }
+  },
+  "the gate wins over a fitted student": {
+   "result": {
+    "checkpoint": "file:///cache/int8",
+    "metrics": {
+     "latency_ms": 12.5,
+     "map": 0.76,
+     "memory_mb": 512.0
+    },
+    "report": "int8 rung of teacher; fit ladder fp16 -> int8 (int8)"
+   }
+  },
+  "the kept model is no rung's": {
+   "no_result": "the fit ladder measured nothing"
+  },
+  "the last pick names the student": {
+   "result": {
+    "checkpoint": "file:///cache/int8",
+    "metrics": {
+     "latency_ms": 12.5,
+     "map": 0.76,
+     "memory_mb": 512.0
+    },
+    "model_id": "student-b",
+    "report": "int8 rung of student-b; fit ladder fp16 -> int8 (int8)"
+   }
+  }
+ },
+ "job_components": {
+  "student.check-deployment": {
+   "operation": "measure",
+   "uses": {
+    "methods": [
+     "measure"
+    ],
+    "values": []
+   }
+  },
+  "student.distill": {
+   "operation": "distill",
+   "uses": {
+    "methods": [
+     "distill"
+    ],
+    "values": []
+   }
+  },
+  "student.evaluate": {
+   "operation": "measure",
+   "uses": {
+    "methods": [
+     "measure"
+    ],
+    "values": [
+     "scoring"
+    ]
+   }
+  },
+  "student.quantize": {
+   "operation": "quantize",
+   "uses": {
+    "methods": [
+     "quantize"
+    ],
+    "values": []
+   }
+  }
+ },
+ "recorded_from": {
+  "tao-khai": "629fc44426fd93564b275dea576bf828d6fb3a0f"
+ }
+}

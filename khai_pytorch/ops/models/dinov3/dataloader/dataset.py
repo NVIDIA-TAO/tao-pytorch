@@ -6,13 +6,13 @@
 is two augmented views of the image, each through that transform, and its identity
 (``tasks.embedding.retrieval.training``).
 """
-from PIL import Image
 import torch
 import torchvision.transforms.functional as TF
+from PIL import Image
 from torchvision.transforms import InterpolationMode
 
 from khai_pytorch.ops.components.data_module import DataModule
-from khai_pytorch.ops.objectives.retrieval import collate_views, two_views
+from khai_pytorch.ops.objectives.embedding_retrieval import collate_views, two_views
 
 
 class DINOv3DataModule(DataModule):

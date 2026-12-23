@@ -1,0 +1,10 @@
+{
+  "defaults": {},
+  "schema": {
+    "additionalProperties": false,
+    "description": "Quantization-aware distillation; for a teacher, its own FP version teaches it (self-QKD).",
+    "properties": {},
+    "title": "Qkd",
+    "type": "object"
+  }
+}

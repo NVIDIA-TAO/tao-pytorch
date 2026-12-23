@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""Shared backbones: one copy in models/backbones, never discovered as a pack, part of every binding's identity."""
+"""Shared backbones: one copy in models/backbones, never discovered as a pack, never copied into one."""
 import importlib.util
 import unittest
 
@@ -9,7 +9,7 @@ if importlib.util.find_spec("torch") is None:
 
 import torch
 
-from khai.op.loader import discover, shared_sources
+from khai.op.loader import discover
 from khai_pytorch.ops.models.backbones.swin import VARIANTS
 from khai_pytorch.ops.plugin import BACKBONES, PLUGIN
 
@@ -19,7 +19,6 @@ SHARED = {path.name for path in BACKBONES.glob("*.py") if path.name != "__init__
 class BackboneTests(unittest.TestCase):
     def test_backbones_are_shared_not_copied_into_packs(self):
         self.assertNotIn("backbones", {path.name for path in discover().values()})
-        self.assertIn(BACKBONES, shared_sources())
         copies = [str(path.relative_to(PLUGIN.packs_root)) for path in PLUGIN.packs_root.rglob("*.py")
                   if BACKBONES not in path.parents and path.name in SHARED]
         self.assertEqual(copies, [])

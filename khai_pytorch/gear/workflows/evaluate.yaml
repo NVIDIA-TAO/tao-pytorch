@@ -1,0 +1,12 @@
+# Evaluate: score one checkpoint on the proxy (validation) set. No training. The sealed benchmark is a plan-level run.
+id: evaluate
+version: 1
+title: Evaluation
+description: Evaluate one checkpoint on the proxy (validation) set; with a KPI, report it met or unmet.
+aliases: [evaluation]
+optional_roles: [benchmark]
+baseline:
+  - {step: evaluate, id: baseline, role: proxy}
+round: []
+rounds: 0
+stops: [target_met, max_rounds]

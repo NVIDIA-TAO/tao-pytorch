@@ -11,7 +11,6 @@ std:
 device: cuda
 seed: 123
 task_options: {}
-gap_options: {}
 model:
   backbone: swin_tiny_224_1k
   hidden_dim: 256
@@ -67,10 +66,6 @@ train_env:
   KHAI_DEFT_WORKERS: '8'
   KHAI_DEFT_LEARNING_RATE: '0.00008'
   KHAI_DEFT_BACKBONE_LEARNING_RATE: '0.000008'
-  KHAI_DEFT_MINING_THRESHOLD: '0.7'
-  KHAI_DEFT_HARD_THRESHOLD: '0.3'
-  KHAI_DEFT_ITERATION: '1'
-  KHAI_DEFT_ITERATIONS_TOTAL: '1'
 train:
   weight_decay: 0.0001
   clip_norm: 0.1

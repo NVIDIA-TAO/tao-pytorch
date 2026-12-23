@@ -9,27 +9,23 @@ import sys
 from typing import Annotated
 
 import pytest
-from pydantic import BaseModel, Field
-
-import khai_pytorch.config.common as common
+from khai.core.cv.schema.common import Document, Positive, PositiveFloat
+from khai.core.validation import validate_json
+from khai_pytorch.config import common
 from khai_pytorch.config.common.common_config import (
-    CalibrationConfig,
     CheckpointerConfig,
     CommonExperimentConfig,
     CuDNNConfig,
     EvaluateConfig,
     ExportConfig,
     FineTuneConfig,
-    GenTrtEngineConfig,
     InferenceConfig,
     TrainConfig,
-    TrtConfig,
     WandBConfig,
 )
 from khai_pytorch.config.common.fields import LearningRate, Tunable
 from khai_pytorch.config.common.variants import ModelVariant, VariantRegistry
-from khai.core.cv.schema.common import Document, Positive, PositiveFloat
-from khai.core.validation import validate_json
+from pydantic import BaseModel, Field
 
 
 class ModelTrainConfig(TrainConfig):
@@ -74,9 +70,6 @@ def test_mutable_defaults_are_not_shared_between_experiments():
     second = ModelExperimentConfig()
     assert second.train.gpu_ids == [0]
     assert second.wandb.tags == ["training", "khai"]
-    first_trt = TrtConfig()
-    first_trt.layers_precision.append("layer:fp32")
-    assert TrtConfig().layers_precision == []
 
 
 def test_field_metadata_is_exposed_in_schema_without_becoming_config():
@@ -122,9 +115,6 @@ def test_shared_export_format_uses_a_descriptive_field_name():
         EvaluateConfig,
         InferenceConfig,
         ExportConfig,
-        CalibrationConfig,
-        TrtConfig,
-        GenTrtEngineConfig,
         CommonExperimentConfig,
         ModelExperimentConfig,
     ],
@@ -156,9 +146,6 @@ def test_defaults_are_valid_json_and_unknown_fields_are_rejected(config_class):
         (ExportConfig, {"batch_size": 0}),
         (ExportConfig, {"format": "onnx"}),
         (ExportConfig, {"export_format": "unknown"}),
-        (CalibrationConfig, {"cal_batches": 0}),
-        (TrtConfig, {"min_batch_size": 0}),
-        (GenTrtEngineConfig, {"gpu_id": -1}),
     ],
 )
 def test_invalid_settings_fail_in_typed_and_json_validation(config_class, overrides):
@@ -177,8 +164,6 @@ def test_invalid_settings_fail_in_typed_and_json_validation(config_class, overri
         (EvaluateConfig, ["checkpoint", "trt_engine", "results_dir"]),
         (InferenceConfig, ["checkpoint", "trt_engine", "results_dir"]),
         (ExportConfig, ["checkpoint", "onnx_file", "results_dir"]),
-        (CalibrationConfig, ["cal_image_dir", "cal_cache_file"]),
-        (GenTrtEngineConfig, ["onnx_file", "trt_engine", "timing_cache", "results_dir"]),
         (CommonExperimentConfig, ["results_dir"]),
     ],
 )
@@ -258,7 +243,7 @@ from unittest.mock import patch
 # docs, docker or skills folders, which are not part of the import package.
 PKG_ROOT = Path(importlib.util.find_spec("khai_pytorch").origin).parent
 CORE_ROOT = Path(importlib.util.find_spec("khai.core").origin).parent
-NON_PACKAGE = {".venv", ".venv-ops", "tests", "docs", "docker", "skills", ".agents", ".claude",
+NON_PACKAGE = {".venv", ".venv-ops", "tests", "docs", "docker", ".agents", ".claude",
                "build", "dist", "__pycache__", ".pytest_cache", ".import_linter_cache"}
 
 read_text = Path.read_text

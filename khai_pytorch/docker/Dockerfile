@@ -1,4 +1,4 @@
-# The model container: the operation container (khai.core.cv.container) for the model + data ops —
+# The model container: the operation container (khai.core.cv.container) for the model ops —
 # the PyTorch base decides which CUDA/PyTorch the packs run on. Built from the repository root
 # (make image); the DEFT loop runs on the harness host (khai.harness.cv).
 ARG BASE=nvcr.io/nvidia/pytorch:25.09-py3
@@ -13,7 +13,7 @@ ARG KHAI_CONTAINER_CONTRACT
 ARG KHAI_CV_CONTRACT
 LABEL ai.nvidia.khai.container-contract="${KHAI_CONTAINER_CONTRACT}" \
       ai.nvidia.khai.domain="cv" \
-      ai.nvidia.khai.stack="model,data" \
+      ai.nvidia.khai.stack="model" \
       ai.nvidia.khai.entrypoint="khai-op" \
       ai.nvidia.khai.domain.version="${KHAI_MODELS_VERSION}" \
       ai.nvidia.khai.core.version="${KHAI_CORE_VERSION}" \
@@ -22,9 +22,12 @@ LABEL ai.nvidia.khai.container-contract="${KHAI_CONTAINER_CONTRACT}" \
 WORKDIR /opt/khai
 COPY dist/*.whl /wheels/
 # khai and khai.op install once (their wheels are in dist/); the base's torch satisfies the extras.
-RUN pip install --no-cache-dir --find-links /wheels "khai-data-services[ops]" "khai-pytorch[ops]"
+RUN pip install --no-cache-dir --find-links /wheels "khai-pytorch[ops]"
 
-ENV KHAI_STACK=model,data
+# KHAI_STACK: the stacks whose operations this image runs; KHAI_DECLARES: the stack whose gear
+# declarations (step types, components, workflows) its describe document carries: its own repo's.
+ENV KHAI_STACK=model \
+    KHAI_DECLARES=model
 
 # The mount points (packs.container.roots in khai's defaults) exist and belong to the non-root user, so a Job
 # writes its own directory under /khai/jobs without root; the read-only mounts keep the host's ownership.

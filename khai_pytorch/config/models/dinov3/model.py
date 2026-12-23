@@ -4,8 +4,8 @@
 
 from pydantic import Field
 
-from khai.core.cv.schema.common import Document
-from khai.core.cv.vocab import Name
+from khai.core.cv.api import Document
+from khai.core.cv.api import Name
 
 
 class DINOv3Arch(Name):

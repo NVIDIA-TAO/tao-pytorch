@@ -8,10 +8,8 @@ import keyword
 from pathlib import Path
 
 import pytest
+from khai.core.cv.config import config_dirs, load_model, loader, model_schema
 from pydantic import BaseModel, ValidationError
-
-from khai.core.cv.config import config_dirs, load_model, model_schema
-from khai.core.cv.config.models import loader
 
 MODELS = ("dinov3", "segformer", "oneformer", "mask-grounding-dino")
 
@@ -57,7 +55,7 @@ def test_all_models_share_the_typed_configuration_layout(model_id):
         "deploy.py",
     }
     if model_id == "siglip2":
-        expected.add("mining.py")
+        expected.add("scoring.py")
     assert {path.name for path in directory.glob("*.py")} == expected
     assert (directory / "experiment.yaml").is_file()
 

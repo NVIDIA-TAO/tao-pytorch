@@ -1,0 +1,10 @@
+{
+  "defaults": {},
+  "schema": {
+    "additionalProperties": false,
+    "description": "Apply an Astra-proposed typed architecture edit; validity, export and latency are checked before\ntraining (experimental).",
+    "properties": {},
+    "title": "AgenticEdit",
+    "type": "object"
+  }
+}

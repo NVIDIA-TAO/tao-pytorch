@@ -1,18 +1,24 @@
 # khai-pytorch: the PyTorch part of the model gear — ops/packs for the model container (its rules are khai's).
-# tao-core is this repository's tao-core submodule (khai/tao-khai, pinned): TAO_CORE names it; its khai/
-# folder is the `khai` project. tao-data-services is a sibling checkout: TAO_DATA_SERVICES names it
-# (default ../../tao-data-services); its khai_data_services/ folder is the `khai-data-services` project.
-TAO_CORE ?= ../tao-core
-TAO_DATA_SERVICES ?= ../../tao-data-services
-KHAI = $(TAO_CORE)/khai
-DATA = $(TAO_DATA_SERVICES)/khai_data_services
+# tao-core is this repository's pinned submodule: TAO_KHAI names
+# the checkout; its khai/ folder is the `khai` project. No other gear's repository is needed: the stacks exchange files.
+ifdef TAO_CORE
+$(warning TAO_CORE is deprecated: use TAO_KHAI to name the tao-core checkout)
+TAO_KHAI ?= $(TAO_CORE)
+endif
+TAO_KHAI ?= ../tao-core
+KHAI = $(TAO_KHAI)/khai
+# Where dev/dev-ops get `khai` from: the editable sibling when its project file is there, else
+# the pinned git revision (KHAI_REF). KHAI_SPEC overrides both, e.g. a built wheel
+# 'dist/khai-<version>-py3-none-any.whl[op]'; KHAI_INDEX_URL adds an --extra-index-url.
+KHAI_REF ?= khai/refactor-v0.2
+KHAI_SPEC ?= $(if $(wildcard $(KHAI)/pyproject.toml),-e $(KHAI)[op],khai[op]@git+https://github.com/NVIDIA-TAO/tao-core.git@$(KHAI_REF)\#subdirectory=khai)
+KHAI_INDEX = $(if $(KHAI_INDEX_URL),--extra-index-url $(KHAI_INDEX_URL),)
 PY ?= python3.12
 VERSION_OF = sed -n 's/^version = "\(.*\)"/\1/p'
 CONTRACT_OF = sed -n 's/^CONTRACT_VERSION = \([0-9][0-9]*\).*/\1/p'
-# `make wheels` builds the wheels in place, from the checkouts, so a package that is a symlink (khai-data-services'
-# ops/tmm -> ../../tao_tmm) is packaged as the checkout has it: with uv when it is installed, else with $(PY) and pip
-# (UV= forces pip). KHAI_PYTORCH_IMAGE names the image `make image` builds and `make image-check` checks, as in the
-# container tests.
+# `make wheels` builds the wheels in place, from the checkouts: with uv when it is installed, else with $(PY)
+# and pip (UV= forces pip). KHAI_PYTORCH_IMAGE names the image `make image` builds and `make image-check`
+# checks, as in the container tests.
 UV := $(shell command -v uv 2>/dev/null)
 KHAI_PYTORCH_IMAGE ?= khai-pytorch:dev
 
@@ -43,16 +49,12 @@ CHECK_IMAGE = docker run --rm --network none --entrypoint python3 $(KHAI_PYTORCH
 
 .PHONY: dev dev-ops test test-ops lint wheels image image-check
 dev:
-	@test -d $(KHAI) || { echo 'TAO_CORE has no khai/ folder (default ../tao-core): run git submodule update --init tao-core'; exit 1; }
-	@test -d $(DATA) || { echo 'TAO_DATA_SERVICES is not a checkout of tao-data-services (default ../../tao-data-services)'; exit 1; }
 	uv venv --python 3.12 .venv
-	uv pip install --python .venv/bin/python -e "$(KHAI)[op]" -e ".[dev]"
+	uv pip install --python .venv/bin/python $(KHAI_SPEC) $(KHAI_INDEX) -e ".[dev]"
 
 dev-ops:
-	@test -d $(KHAI) || { echo 'TAO_CORE has no khai/ folder (default ../tao-core): run git submodule update --init tao-core'; exit 1; }
-	@test -d $(DATA) || { echo 'TAO_DATA_SERVICES is not a checkout of tao-data-services (default ../../tao-data-services)'; exit 1; }
 	uv venv --python 3.12 .venv-ops
-	uv pip install --python .venv-ops/bin/python -e "$(KHAI)[op]" -e "$(DATA)[ops]" -e ".[ops]" \
+	uv pip install --python .venv-ops/bin/python $(KHAI_SPEC) $(KHAI_INDEX) -e ".[ops]" \
 		"pytest>=8,<10" "pytest-cov>=5,<8"
 
 test:
@@ -69,10 +71,9 @@ wheels:
 ifneq ($(UV),)
 	$(UV) build --wheel --out-dir dist .
 	$(UV) build --wheel --out-dir dist $(KHAI)
-	$(UV) build --wheel --out-dir dist $(DATA)
 else
 	@echo 'uv is not installed; building the wheels with $(PY) and pip.'
-	$(PY) -m pip wheel --no-deps --disable-pip-version-check --wheel-dir dist . $(KHAI) $(DATA)
+	$(PY) -m pip wheel --no-deps --disable-pip-version-check --wheel-dir dist . $(KHAI)
 endif
 
 image: wheels

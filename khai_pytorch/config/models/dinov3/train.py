@@ -9,7 +9,7 @@ from pydantic import Field
 from khai_pytorch.config.common.common_config import FineTuneConfig
 from khai_pytorch.config.common.fields import Epochs, LearningRate, Tunable, WeightDecay
 from khai_pytorch.config.models.dinov3.dataset import DINOv3AugmentationConfig
-from khai.core.cv.schema.common import Count, Fraction, Positive, PositiveFloat
+from khai.core.cv.api import Count, Fraction, Positive, PositiveFloat
 
 
 class DINOv3TrainConfig(FineTuneConfig):

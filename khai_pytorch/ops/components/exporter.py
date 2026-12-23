@@ -8,7 +8,7 @@ output; nothing is overwritten), ``torch.onnx.export`` per graph (the experiment
 ``export.batch_size`` is -1; a model too large for one protobuf gets one ``<graph>.data`` external-data file),
 ``onnx.checker`` on every graph, an atomic move of all files out of a temporary directory and ``export.json``.
 
-``export.json`` is tao-core's ``khai.export.v1`` (``khai.core.cv.schema.export.ExportMetadata``), checked before it is
+``export.json`` is tao-khai's ``khai.export.v1`` (``khai.core.cv.schema.export.ExportMetadata``), checked before it is
 written: each graph's typed inputs and outputs (dtype and shape from tracing), file digests, external data, the
 preprocessing of its inputs and the embedding spaces of its outputs (from the ``ExportSpec``), the sidecar files, the
 checkpoint's digest, the quantization of a quantized checkpoint (``ModelPack.quantization``) and the producer's
@@ -25,30 +25,33 @@ processor or tokenizer beside the graph).
 Settings come from the experiment's ``export`` section (``khai_pytorch.config.common.common_config.ExportConfig``);
 without one the defaults below apply.
 """
+import hashlib
+import json
+import shutil
+import tempfile
 from collections.abc import Iterable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field
-import hashlib
 from importlib import metadata as distributions
-import json
 from pathlib import Path
-import shutil
-import tempfile
 from typing import Any
 
-from khai.core.cv.loading import load, optional_module
-from khai.core.cv.schema.export import EXPORT_FORMAT, EXPORT_SCHEMA, ExportMetadata, ImageInput, TensorRole
-from khai.core.cv.schema.packs import OutputFile
-from khai.core.cv.validation import READ_CHUNK_BYTES
-from khai.core.cv.vocab import ErrorCode, QuantizedPrecision
-from khai.core.errors import CapabilityError
-from khai.op.components.base import Component, UnsupportedOperation
-from khai.op.progress import Update
+from khai.core.cv.api import load, optional_module
+from khai.core.cv.api import BATCH, EXPORT_FORMAT, EXPORT_SCHEMA, ExportMetadata, TensorRole
+from khai.core.cv.api import OutputFile
+from khai.core.cv.api import READ_CHUNK_BYTES
+from khai.core.cv.api import ErrorCode, QuantizedPrecision
+from khai.core.cv.api import CapabilityError
+from khai.op.api import Component, UnsupportedOperation
+from khai.op.api import Update
+
+from khai_pytorch.config.common.choices import ImageInput
 
 EXPORT_METADATA = OutputFile.EXPORT_METADATA.value
 DEFAULTS = {"onnx_file": None, "on_cpu": False, "gpu_id": 0, "opset_version": 17, "batch_size": -1, "verbose": False,
-            "image_input": ImageInput.FLOAT32.value}
-BATCH_DIMENSION = "batch"
+            "image_input": ImageInput.FLOAT32.value,
+            "dimensions": {BATCH: {"min": 1, "opt": 8, "max": 32}}}
+BATCH_DIMENSION = BATCH
 BATCH_AXIS = {0: BATCH_DIMENSION}
 PRODUCER = "khai-pytorch"
 EXTERNAL_DATA_SUFFIX = ".data"
@@ -62,8 +65,10 @@ class ExportSpec:
     """One graph: the module to trace, its example inputs, input/output names, its file name inside the output and
     the outputs without a batch dimension (``static_outputs``); for ``export.json``: the graph's ``name``, what each
     tensor carries (``roles``: tensor name -> ``TensorRole``; others are ``other``), the ``preprocess`` steps of its
-    inputs (a text step's ``tokenizer`` relative to the graph file's directory) and its ``embeddings`` (``id``,
-    ``output``, ``normalized``, ``similarity``; the dimension is read from the traced output).
+    inputs (a text step's ``tokenizer`` relative to the graph file's directory), its ``embeddings`` (``id``,
+    ``output``, ``normalized``, ``similarity``; the dimension is read from the traced output) and its
+    ``postprocess``: the graph outputs the task's predictions decode from (``khai.op.postprocess`` steps or
+    ``in_graph``), only where the pack's ``Inferencer.postprocess`` is exactly expressible in the vocabulary.
     """
 
     module: Any
@@ -76,6 +81,7 @@ class ExportSpec:
     roles: Mapping[str, str] = field(default_factory=dict)
     preprocess: Sequence[Mapping[str, Any]] = field(default_factory=tuple)
     embeddings: Sequence[Mapping[str, Any]] = field(default_factory=tuple)
+    postprocess: Sequence[Mapping[str, Any]] = field(default_factory=tuple)
 
     def dynamic_axes(self) -> dict[str, dict[int, str]]:
         """A dynamic batch dimension on every input and every output with one."""
@@ -200,7 +206,8 @@ class Exporter(Component):
                 "external_data": [_file_entry(item, placement.relative(item.name)) for item in external],
                 "inputs": tensors.describe(spec.input_names, spec.inputs), "outputs": graph_outputs,
                 "preprocess": [_placed_preprocess(step, placement) for step in spec.preprocess],
-                "embeddings": [_embedding(space, graph_outputs) for space in spec.embeddings]}
+                "embeddings": [_embedding(space, graph_outputs) for space in spec.embeddings],
+                "postprocess": [dict(entry) for entry in spec.postprocess]}
 
     def _metadata(self, graphs: list[dict[str, Any]], sidecars: list[dict[str, Any]]) -> dict[str, Any]:
         """``export.json`` for ``graphs`` and ``sidecars``, checked against ``ExportMetadata``."""
@@ -208,12 +215,19 @@ class Exporter(Component):
         source = _sha256(Path(self.pack.checkpoint))
         quantization = self.pack.quantization
         document = {"schema": EXPORT_SCHEMA, "model": self.model_id, "format": EXPORT_FORMAT,
-                    "opset_version": options["opset_version"], "batch_size": options["batch_size"], "source": source,
+                    "opset_version": options["opset_version"], "dimensions": _dimensions(options), "source": source,
                     "producer": {"package": PRODUCER, "version": _version(PRODUCER), "libraries": _libraries()},
                     "graphs": graphs, "sidecars": sidecars,
                     "quantization": {**quantization, "checkpoint": source} if quantization else None,
                     "validation": {"onnx_checker": True}}
         return dict(ExportMetadata.check(document, "export metadata"))
+
+
+def _dimensions(options: Mapping[str, Any]) -> dict[str, Any]:
+    """The ``dimensions`` of the export: the configured profile when the batch axis is dynamic; none of a
+    fixed-size export — its shapes are ints.
+    """
+    return dict(options["dimensions"]) if options["batch_size"] == -1 else {}
 
 
 @dataclass(frozen=True)

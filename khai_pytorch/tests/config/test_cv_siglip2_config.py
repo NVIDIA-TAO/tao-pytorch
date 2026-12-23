@@ -5,39 +5,36 @@
 import subprocess
 import sys
 from copy import deepcopy
-from pathlib import Path
 
 import pytest
-import yaml
 from jsonschema import Draft202012Validator, ValidationError
-
-from khai.core.cv.config import load_model, model_schema
-from khai.core.cv.config.models import siglip2 as khai_siglip2
-from khai.core.cv.config.models.siglip2.default_config import (
-    ExperimentConfig as BuiltInSigLIP2Experiment,
+from khai.core.cv.config import load_model, loader, model_schema
+from khai_pytorch.config.models.siglip2.dataset import (
+    SigLIP2AugmentationConfig,
+    SigLIP2DatasetConfig,
 )
-from khai.core.cv.config.models.siglip2.model import SIGLIP2_VARIANTS as BUILT_IN_SIGLIP2_VARIANTS
-from khai_pytorch.config.models import siglip2
 from khai_pytorch.config.models.siglip2.default_config import ExperimentConfig
 from khai_pytorch.config.models.siglip2.model import SIGLIP2_VARIANTS
+from khai_pytorch.config.models.siglip2.train import SigLIP2TrainConfig
+from khai_pytorch.config.models.siglip2_pas.dataset import SigLIP2PasDatasetConfig
+from khai_pytorch.config.models.siglip2_pas.default_config import (
+    ExperimentConfig as PasExperimentConfig,
+)
+from khai_pytorch.config.models.siglip2_pas.train import SigLIP2PasTrainConfig
 
 
-def _packaged_yaml(package, name):
-    """One YAML file of a model configuration package, parsed (comments dropped)."""
-    return yaml.safe_load(Path(package.__file__).with_name(name).read_text(encoding="utf-8"))
-
-
-def test_khai_siglip2_copy_matches_this_repository():
-    """khai's built-in siglip2-pas extends khai's copy of siglip2's configuration
-    (``khai/core/cv/config/models/siglip2``, not enabled there), while the SigLIP2 pack's ops read
-    this repository's (the variants, the prompt bank, the mining settings): the sections, the
-    catalog entry and the recipe stay identical until siglip2's own configuration moves to khai."""
-    assert BuiltInSigLIP2Experiment.model_json_schema() == ExperimentConfig.model_json_schema()
-    assert [variant.model_dump(mode="json") for variant in BUILT_IN_SIGLIP2_VARIANTS] == [
-        variant.model_dump(mode="json") for variant in SIGLIP2_VARIANTS
-    ]
-    for name in ("catalog.yaml", "experiment.yaml"):
-        assert _packaged_yaml(khai_siglip2, name) == _packaged_yaml(siglip2, name), name
+def test_siglip2_pas_specializes_this_repositorys_siglip2():
+    """PAS's configuration specializes this repository's SigLIP2 one: its experiment config and
+    the sections it redefines subclass the SigLIP2 classes, and the sections it does not
+    (model, deploy, scoring) stay SigLIP2's own."""
+    assert issubclass(PasExperimentConfig, ExperimentConfig)
+    assert issubclass(SigLIP2PasTrainConfig, SigLIP2TrainConfig)
+    assert issubclass(SigLIP2PasDatasetConfig, SigLIP2DatasetConfig)
+    redefined = {"model_name", "model", "task_options", "train", "dataset"}
+    for section in set(ExperimentConfig.model_fields) - redefined:
+        assert PasExperimentConfig.model_fields[section].annotation is (
+            ExperimentConfig.model_fields[section].annotation
+        ), section
 
 
 @pytest.fixture
@@ -53,7 +50,7 @@ def test_defaults_and_independent_model_registration(manifest, catalog_manifests
     assert manifest["entry"] == "pack:SigLIP2PasPack"
     assert manifest["id"] == "siglip2-pas"
     assert manifest["tasks"] == image["tasks"] == ["embedding.retrieval.v1"]
-    assert set(manifest["operations"]) == {"predict", "evaluate", "train", "analyze", "embed", "mine", "infer", "export"}
+    assert set(manifest["operations"]) == {"predict", "evaluate", "train", "embed", "score", "infer", "export"}
     for value in (image, manifest):
         Draft202012Validator.check_schema(value["config_schema"])
         Draft202012Validator(value["config_schema"]).validate(value["defaults"])
@@ -63,12 +60,40 @@ def test_defaults_and_independent_model_registration(manifest, catalog_manifests
         "text": {"rank": 64, "alpha": 128.0},
     }
     assert image["defaults"]["model"]["lora"] is None  # plain SigLIP2 reads no adapters
+    assert "presets" not in image  # plain SigLIP2 has no presets
+    presets = manifest["presets"]
+    assert {name: bool(preset.get("default")) for name, preset in presets.items()} == {
+        "full_finetune": False,
+        "lora": True,
+    }
     lora = manifest["defaults"]  # khai's default siglip2-pas preset: AS's TAO PAS LoRA recipe
+    assert lora == load_model("siglip2-pas", presets["lora"]["config"])
+    assert loader._settings(presets["full_finetune"]["config"]) == loader._settings(
+        presets["lora"]["config"]
+    )  # every preset sets the same settings
     assert lora["peft"]["enabled"] is True
+    for tower in ("vision", "text"):
+        assert {key: lora["peft"][tower][key] for key in ("mode", "num_last_blocks", "rank", "alpha")} == {
+            "mode": "lora",
+            "num_last_blocks": 24,
+            "rank": 64,
+            "alpha": 128,
+        }
+    assert lora["train"]["optim"]["vision_lr"] == pytest.approx(9.13971426614473e-06)
+    assert lora["train"]["optim"]["text_lr"] == pytest.approx(2.9080338560326244e-05)
+    assert lora["train"]["precision"] == "fp16"
     assert lora["train"]["siglip_loss_mask_mode"] == "attribute_plus_accessory_match_positive"
-    assert (lora["dataset"]["train"]["batch_size"], lora["train"]["accumulation_steps"]) == (64, 8)
+    assert lora["dataset"]["train"]["batch_size"] * lora["train"]["accumulation_steps"] == 512
     assert lora["train"]["num_epochs"] == 5
     assert lora["dataset"]["augmentation"]["enabled"] is False
+
+    full = load_model("siglip2-pas", presets["full_finetune"]["config"])
+
+    assert full["peft"]["enabled"] is False
+    assert full["train"]["optim"]["vision_lr"] == pytest.approx(1e-6)
+    assert full["train"]["siglip_loss_mask_mode"] == "attribute_plus_accessory_match_ignore"
+    assert (full["dataset"]["train"]["batch_size"], full["train"]["accumulation_steps"]) == (16, 1)
+    assert full["dataset"]["augmentation"]["enabled"] is True
     assert ExperimentConfig().model_dump(mode="json")["train"]["siglip_loss_mask_mode"] == "none"
     assert (
         image["config_schema"]["$defs"]["SigLIP2ModelConfig"]
@@ -76,9 +101,24 @@ def test_defaults_and_independent_model_registration(manifest, catalog_manifests
     )
 
 
+def test_siglip2_augmentation_is_on_unless_switched_off():
+    """``dataset.augmentation.enabled`` is a compatible addition: a SigLIP2 configuration that omits it augments."""
+    assert SigLIP2AugmentationConfig().enabled is True
+    assert SigLIP2AugmentationConfig(enabled=False).enabled is False
+
+
+def test_the_pas_export_defaults_to_the_models_image_size(manifest):
+    """The composed PAS recipe exports at its model's resolution (256 px), not the base recipe's
+    224: an export Job needs no ``config.export`` override to get the right input dims."""
+    config = load_model("siglip2-pas")
+    assert config["model"]["image_size"] == 256
+    assert config["export"]["input_height"] == config["export"]["input_width"] == 256
+    assert manifest["defaults"]["export"]["input_height"] == 256
+
+
 @pytest.mark.parametrize("model_id", ["siglip2", "siglip2-pas"])
 def test_public_schema_preserves_inherited_automl_metadata(model_id):
-    """Both model schemas describe tuning candidates without exposing checkpoint or PA placeholders."""
+    """Both model schemas describe tuning candidates without exposing checkpoint placeholders."""
     schema = model_schema(model_id)
     definitions = schema["$defs"]
     train_type = schema["properties"]["train"]["$ref"].rsplit("/", 1)[-1]
@@ -90,8 +130,8 @@ def test_public_schema_preserves_inherited_automl_metadata(model_id):
         "default_search": False,
     }
     assert training["num_gpus"]["description"]
-    assert "automl" not in training["pa_loss_weight"]
-    assert "automl" not in training["pa_margin"]
+    for name in ("pa_loss_weight", "pa_margin", "pa_inverse_temperature", "pa_top_ratio"):
+        assert name not in training
 
     optimizer = definitions["SigLIP2OptimConfig"]["properties"]
     for name in ("vision_lr", "text_lr", "logit_lr", "weight_decay", "warmup_steps", "scheduler"):
@@ -277,7 +317,7 @@ from pathlib import Path
 from unittest.mock import patch
 PKG_ROOT = Path(importlib.util.find_spec("khai_pytorch").origin).parent
 CORE_ROOT = Path(importlib.util.find_spec("khai.core").origin).parent
-NON_PACKAGE = {".venv", ".venv-ops", "tests", "docs", "docker", "skills", ".agents", ".claude",
+NON_PACKAGE = {".venv", ".venv-ops", "tests", "docs", "docker", ".agents", ".claude",
                "build", "dist", "__pycache__", ".pytest_cache", ".import_linter_cache"}
 read_text = Path.read_text
 def checked_read(path, *args, **kwargs):
@@ -302,9 +342,39 @@ class RejectWorkerImports(importlib.abc.MetaPathFinder):
             raise AssertionError(fullname)
 sys.meta_path.insert(0, RejectWorkerImports())
 with patch.object(Path, 'read_text', checked_read):
-    from khai.core.cv.config import load_model
+    from khai.core.cv.config import installed, load_model
     from khai.core.cv.workflows.definitions import predefined_workflows
-assert load_model('siglip2-pas')['model']['text_max_length'] == 64
-assert predefined_workflows()
+    from khai_pytorch.config import CONFIG
+import yaml
+import importlib.metadata
+from khai.core.cv.workflows.declarations import install, load_components
+# the predefined workflows are the installed declarations' joined gear documents — every installed
+# stack's ``gear/`` folder, the way the host's ``Offers`` joins the describe documents (the workflows
+# name steps across gears; the read_text guard covers import-time reads only, this is fixture setup)
+gears = {}
+for entry_point in importlib.metadata.entry_points(group="khai.stacks"):
+    top = entry_point.value.split(":", 1)[0].split(".")[0]
+    spec = importlib.util.find_spec(top)
+    if spec is None or spec.origin is None:
+        continue
+    gear_dir = Path(spec.origin).parent / "gear"
+    if not gear_dir.is_dir():
+        continue
+    gear_doc = (yaml.safe_load((gear_dir / "gear.yaml").read_text())
+                if (gear_dir / "gear.yaml").is_file() else None)
+    workflows = ({p.stem: yaml.safe_load(p.read_text())
+                  for p in sorted((gear_dir / "workflows").glob("*.yaml"))}
+                 if (gear_dir / "workflows").is_dir() else {})
+    components = (load_components(gear_dir)
+                  if (gear_dir / "components.yaml").is_file() else {})
+    steps_doc = yaml.safe_load((gear_dir / "steps.yaml").read_text())
+    slots = steps_doc.pop("slots", {})  # the describe join lifts ``slots:`` out of the steps
+    gears[(gear_doc or {}).get("name") or entry_point.name] = {
+        "gear": gear_doc, "steps": steps_doc, "slots": slots,
+        "workflows": workflows, "components": components}
+install({"gears": gears})
+with installed(CONFIG):
+    assert load_model('siglip2-pas')['model']['text_max_length'] == 64
+assert "train" in predefined_workflows()
 """
     subprocess.run([sys.executable, "-c", script], check=True)

@@ -7,7 +7,7 @@ from typing import Annotated
 from pydantic import Field
 
 from khai_pytorch.config.common.fields import Tunable
-from khai.core.cv.schema.common import Document, Fraction, NonNegativeFloat, PositiveFloat
+from khai.core.cv.api import Document, Fraction, NonNegativeFloat, PositiveFloat
 
 PositiveIntegerText = Annotated[str, Field(pattern=r"^[1-9][0-9]*$")]
 
@@ -46,26 +46,6 @@ class MaskGroundingDinoTrainEnvironmentConfig(Document):
         default="0.000008",
         alias="KHAI_DEFT_BACKBONE_LEARNING_RATE",
         description="Backbone learning rate.",
-    )
-    mining_threshold: str = Field(
-        default="0.7",
-        alias="KHAI_DEFT_MINING_THRESHOLD",
-        description="Not read by the current worker; kept for TAO compatibility.",
-    )
-    hard_threshold: str = Field(
-        default="0.3",
-        alias="KHAI_DEFT_HARD_THRESHOLD",
-        description="Not read by the current worker; kept for TAO compatibility.",
-    )
-    iteration: str = Field(
-        default="1",
-        alias="KHAI_DEFT_ITERATION",
-        description="Not read by the current worker; kept for TAO compatibility.",
-    )
-    iterations_total: str = Field(
-        default="1",
-        alias="KHAI_DEFT_ITERATIONS_TOTAL",
-        description="Not read by the current worker; kept for TAO compatibility.",
     )
 
 

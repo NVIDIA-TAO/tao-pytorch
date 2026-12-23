@@ -15,14 +15,13 @@ from khai.core.cv.config import model_recipe, spec
 from khai.core.cv.config.spec import ConfigSpec
 from khai.op import loader, plugins
 from khai.op.plugins import StackPlugin
-
 from khai_pytorch.ops.plugin import PLUGIN as MODEL_PLUGIN
 
 
 @pytest.fixture
 def declared_models(tmp_path, monkeypatch):
-    """Isolate the declarations: only the fixture's ``contract_models`` package is declared (khai's
-    built-in models and the session's pytorch declaration are set aside for the test).
+    """Isolate the declarations: only the fixture's ``contract_models`` package is declared (the
+    session's pytorch declaration and any plug-in-pushed ones are set aside for the test).
 
     Yields the package folder plus siglip2's real catalog entry, captured before isolation.
     """
@@ -30,7 +29,7 @@ def declared_models(tmp_path, monkeypatch):
     package = tmp_path / "contract_models"
     package.mkdir()
     (package / "__init__.py").write_text("")
-    monkeypatch.setattr(spec, "BUILT_IN", ConfigSpec(name="khai"))  # declares no models
+    monkeypatch.setattr(spec, "_PLUGINS", ())
     monkeypatch.setattr(spec, "_EXTRA", ())
     monkeypatch.syspath_prepend(str(tmp_path))
     importlib.invalidate_caches()
@@ -52,18 +51,24 @@ def model_file(declared_models):
 
 @pytest.fixture
 def task_file(tmp_path, monkeypatch):
-    """Provide one registered task in its category folder."""
+    """Provide one declared task in its category folder: an isolated ``contract_tasks`` package
+    (the plug-in-pushed and test declarations are set aside for the test).
+    """
     profile = loader.task_profile("embedding", "retrieval")
-    root = tmp_path / "catalog"
-    folder = root / "tasks" / "embedding"
+    package = tmp_path / "contract_tasks"
+    folder = package / "embedding"
     folder.mkdir(parents=True)
+    (package / "__init__.py").write_text("")
     path = folder / "retrieval.yaml"
     path.write_text(yaml.safe_dump(profile.to_json()))
-    monkeypatch.setattr(catalog_reader, "CATALOG", root)
-    catalog_reader._task_index.cache_clear()
-    yield path
-    monkeypatch.undo()
-    catalog_reader._task_index.cache_clear()
+    monkeypatch.setattr(spec, "_PLUGINS", ())
+    monkeypatch.setattr(spec, "_EXTRA", ())
+    monkeypatch.syspath_prepend(str(tmp_path))
+    importlib.invalidate_caches()
+    with spec.installed(ConfigSpec(name="contract", tasks="contract_tasks")):
+        yield path
+    for name in [m for m in sys.modules if m == "contract_tasks" or m.startswith("contract_tasks.")]:
+        sys.modules.pop(name, None)
 
 
 def test_model_catalog_returns_fresh_data_and_observes_file_changes(model_file):
@@ -139,7 +144,7 @@ def test_task_catalog_rejects_invalid_profile(task_file, value):
     """Invalid profiles produce an error naming the source document."""
     task_file.write_text(yaml.safe_dump(value))
     catalog_reader._task_index.cache_clear()
-    with pytest.raises(ValueError, match="task profile embedding/retrieval.yaml"):
+    with pytest.raises(ValueError, match="task profile contract_tasks/embedding/retrieval.yaml"):
         loader.task_profiles()
 
 
@@ -174,6 +179,9 @@ class RejectRuntimeImports(importlib.abc.MetaPathFinder):
                 or fullname.startswith('khai.harness.'):
             raise AssertionError(fullname)
 sys.meta_path.insert(0, RejectRuntimeImports())
+from khai.op import plugins
+plugins.reset()
+plugins.active()
 from khai_pytorch.ops.plugin import PLUGIN as MODEL_PLUGIN
 from khai.op.loader import layout_issues, model_metadata, model_manifests, task_profiles, task_profile
 assert 'siglip2-pas' in model_metadata()
@@ -196,7 +204,8 @@ def shared_pack_layout(tmp_path):
     for name in ("pack.py", "README.md", "__init__.py"):
         (variant / name).touch()
     # the temporary models folder is a packs root by a fake plug-in installed for the fixture
-    fake = StackPlugin(name="fake", operations=frozenset(), packs_root=models, register=lambda tables: None)
+    fake = StackPlugin(name="fake", operations=frozenset(), packs_root=models,
+                       register=lambda tables: None, khai_api={"op": 1, "core": 1})
     with plugins.installed(fake):
         yield base, variant
 

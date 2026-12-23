@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""Batched image/text inference and paired-caption or PAS retrieval evaluation."""
+"""Batched image/text inference and paired-caption or role-aware PAS retrieval evaluation."""
 from collections.abc import Iterator, Sequence
 from typing import Any
 
@@ -36,12 +36,28 @@ def encode_rows(pack: Any, dataset: PairDataset, options: dict[str, Any]) -> tor
     return torch.cat(list(encoded_batches(pack, dataset, options)))
 
 
-def embeddings(pack: Any, dataset: PairDataset, options: dict[str, Any]) -> tuple[torch.Tensor, torch.Tensor, list[dict]]:
-    """Encode each unique image and every paired caption."""
-    image_rows = list({row["file_name"]: row for row in dataset.rows}.values())
+def embeddings(
+    pack: Any, dataset: PairDataset, options: dict[str, Any],
+) -> tuple[torch.Tensor, torch.Tensor, list[dict], list[dict]]:
+    """Encode the declared gallery and queries; role-less paired rows participate in both."""
+    gallery, queries = {}, []
+    for row in dataset.rows:
+        role = row.get("role", "both")
+        if role not in ("gallery", "query", "both"):
+            raise ValueError(f"Unsupported retrieval role: {role!r}")
+        if role != "query":
+            gallery[row["file_name"]] = row
+        if role != "gallery":
+            queries.append(row)
+    if not gallery or not queries:
+        raise ValueError("Retrieval validation requires a nonempty gallery and query set")
+    captions = [row.get("text", row.get("caption")) for row in queries]
+    if any(not isinstance(text, str) or not text.strip() for text in captions):
+        raise ValueError("Every retrieval query requires a nonempty caption or text")
+    image_rows = list(gallery.values())
     images = PairDataset([{"file_name": row["file_name"]} for row in image_rows], dataset.image_root)
-    texts = PairDataset([{"text": row["caption"]} for row in dataset.rows], dataset.image_root)
-    return encode_rows(pack, images, options), encode_rows(pack, texts, options), image_rows
+    texts = PairDataset([{"text": text} for text in captions], dataset.image_root)
+    return encode_rows(pack, images, options), encode_rows(pack, texts, options), image_rows, queries
 
 
 def infer_images(pack: Any, dataset: PairDataset, options: dict[str, Any]) -> dict[str, Any]:
@@ -92,11 +108,11 @@ def retrieval_metrics(similarities: torch.Tensor, matches: torch.Tensor) -> dict
 def evaluate_pairs(pack: Any, dataset: PairDataset, options: dict[str, Any]) -> dict[str, float]:
     """Evaluate text-to-image relevance using the configured PAS or paired-caption policy."""
     if options["text_file"] is not None:
-        raise ValueError("Evaluation uses paired dataset captions; set evaluate.text_file to null. Independent queries use inference.")
-    images, texts, rows = embeddings(pack, dataset, options)
+        raise ValueError("Evaluation uses dataset queries; set evaluate.text_file to null. Independent queries use inference.")
+    images, texts, rows, query_rows = embeddings(pack, dataset, options)
     totals = {}
     for start in range(0, len(texts), options["batch_size"]):
-        queries = dataset.rows[start:start + options["batch_size"]]
+        queries = query_rows[start:start + options["batch_size"]]
         matches = relevance(rows, queries, options["pas_ground_truth_mode"])
         metrics = retrieval_metrics(texts[start:start + len(queries)] @ images.T, matches)
         for name, value in metrics.items():

@@ -25,8 +25,7 @@ selection. Ported from TAO PyTorch's
 | `utils/checkpoint_remap.py` | TAO's converter: Hugging Face → TAO → timm, SwiGLU split for H+/7B, SSL export (`convert_ssl_to_timm`) |
 | `scripts/inference.py` | `DINOv3Inferencer`: one image → `{"embedding"}`; CLI |
 | `scripts/evaluate.py` | `DINOv3Evaluator`: shared retrieval scoring; CLI |
-| `scripts/analyze.py` | `DINOv3GapAnalyzer`: shared retrieval failures; CLI |
-| `scripts/enhance.py` | `DINOv3DataEnhancer`: embeddings in `dinov3.<arch>.<image_size>.cls.v1`, mining; CLI |
+| `scripts/embed.py` | `DINOv3Embedder`: embeddings in `dinov3.<arch>.<image_size>.cls.v1` for mining; CLI |
 | `scripts/train.py` | `DINOv3Trainer`: the task's supervised contrastive fine-tuning (`tasks/embedding/retrieval/training.py`) of the last ViT blocks and the final norm; CLI |
 | `scripts/setup.py` | Downloads weights (timm by default) and prints the checkpoint and configuration |
 | `pack.py` | `DINOv3Pack`: device, dtype, encoder |
@@ -50,8 +49,7 @@ python -m khai_pytorch.ops.models.dinov3.scripts.setup --arch vit_b --output .kh
 python -m khai_pytorch.ops.models.dinov3.scripts.setup --arch vit_b --source huggingface --output .khai/models/dinov3-vitb16-hf
 
 khai-op evaluate --model dinov3 --checkpoint .khai/models/dinov3-vitb16/model.safetensors --data rows.jsonl --images images/ --output eval/
-khai-op mine     --model dinov3 --checkpoint .khai/models/dinov3-vitb16/model.safetensors --data proxy.jsonl --images proxy/images \
-                 --pool pool.jsonl --pool-images mining/images --top-k 5 --output mine/
+khai-op embed    --model dinov3 --checkpoint .khai/models/dinov3-vitb16/model.safetensors --data pool.jsonl --images mining/images --output embed/
 ```
 
 ## Checkpoints

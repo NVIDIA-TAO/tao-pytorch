@@ -117,10 +117,6 @@ train:
   compatible_positive_normalization: per_query
   triplet_loss_weight: 0.0
   triplet_margin: 0.2
-  pa_loss_weight: null
-  pa_margin: null
-  pa_inverse_temperature: null
-  pa_top_ratio: null
   precision: fp16
   grad_clip_norm: 1.0
   grad_checkpointing: false
@@ -196,18 +192,3 @@ export:
   input_channel: 3
   verbose: false
   results_dir: null
-gen_trt_engine:
-  results_dir: null
-  gpu_id: 0
-  onnx_file: null
-  trt_engine: null
-  timing_cache: null
-  batch_size: -1
-  verbose: false
-  tensorrt:
-    workspace_size: 1024
-    min_batch_size: 1
-    opt_batch_size: 1
-    max_batch_size: 16
-    layers_precision: []
-    data_type: fp32

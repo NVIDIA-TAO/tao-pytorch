@@ -1,9 +1,12 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""SigLIP2/PAS mining from staged images with injectable retrieval and prediction models.
+"""SigLIP2/PAS mining scores from staged images with injectable retrieval and prediction models.
 
-This is an in-process worker library. Job schemas, registration, artifact
-publication and iterative DEFT decisions remain with their existing owners.
+This is the model half of hybrid mining: it encodes the failure seeds and the eligible pool and
+scores pool-wide uncertainty, and returns the ``MiningBatch`` a ``score`` Job writes as mining
+scores (``khai.op.mining``). The selection is the data stack's ``select``, which reads that file;
+nothing here imports it. Job schemas, registration, artifact publication and iterative DEFT
+decisions remain with their existing owners.
 """
 
 from collections.abc import Callable, Iterator, Sequence
@@ -14,13 +17,11 @@ import numpy as np
 import PIL
 import torch
 import transformers
-from khai.core.cv.schema.methods.mining import HybridMiningParams
-from khai.core.cv.schema.mining import ImageMiningRequest, ImageSample, MiningResult, SampleIdentity
-from khai.core.cv.validation import digest, file_sha256
+from khai.core.cv.api import HybridMiningParams, SampleIdentity
+from khai.core.cv.api import digest, file_sha256
+from khai.op.api import MiningBatch, MiningSample, eligible_ids
 
-from khai_data_services.ops.methods.mining.base import MiningBatch, MiningSample
-from khai_data_services.ops.methods.mining.utils import eligible_ids
-from khai_data_services.ops.methods.mining.hybrid import HybridMining
+from khai_pytorch.contracts import ImageMiningRequest, ImageSample
 from khai_pytorch.ops.models.siglip2.pack import SigLIP2Pack
 from khai_pytorch.ops.models.siglip2.utils.mining_scoring import (
     ImageEncoder,
@@ -38,6 +39,18 @@ class TextQuery:
     text: str
 
 
+@dataclass(frozen=True)
+class ScoringRequest:
+    """What one scoring round reads: the staged pool with its image failure seeds and exclusions, the mining
+    policy (it decides whether uncertainty is scored and bounds each encode chunk) and the failure seeds given
+    as text, encoded by the retrieval encoder's text tower in the same joint space.
+    """
+
+    images: ImageMiningRequest
+    policy: HybridMiningParams
+    text_queries: Sequence[TextQuery] = ()
+
+
 def _encode_images(
     encoder: ImageEncoder, paths: Sequence[Path], check: Callable[[], None]
 ) -> np.ndarray:
@@ -53,8 +66,13 @@ def _batches(rows: Sequence[ImageSample], size: int) -> Iterator[Sequence[ImageS
         yield rows[start:start + size]
 
 
+def _by_sample_id(rows: Sequence[ImageSample | TextQuery]) -> list[ImageSample | TextQuery]:
+    """``rows`` in sample-id order: the order every encode and the written scores keep."""
+    return sorted(rows, key=lambda row: row.identity.sample_id)
+
+
 class SigLIP2Miner:
-    """Encode eligible data, score pool-wide uncertainty and apply the explicit mining policy."""
+    """Encode eligible data and score pool-wide uncertainty under the explicit mining policy."""
 
     def __init__(self, retrieval_encoder: ImageEncoder, scorer: PasPromptScorer | None = None) -> None:
         self.retrieval_encoder = retrieval_encoder
@@ -123,56 +141,43 @@ class SigLIP2Miner:
             for row, vector, score in zip(rows, vectors, evidence, strict=True)
         ]
 
-    def mine(
-        self,
-        request: ImageMiningRequest,
-        policy: HybridMiningParams,
-        check_cancelled: Callable[[], None] | None = None,
-        text_queries: Sequence[TextQuery] = (),
-    ) -> MiningResult:
-        """Mine local images in bounded inference batches, retaining embeddings in memory. ``text_queries`` are
-        failure seeds given as text, encoded by the retrieval encoder's text tower in the same joint space.
+    def _encode_seeds(self, request: ScoringRequest, check: Callable[[], None]) -> list[MiningSample]:
+        """The failure seeds as query samples: the images, then the texts, each group in sample-id order."""
+        size = request.policy.chunk_size
+        samples = []
+        for chunk in _batches(_by_sample_id(request.images.failure_queries), size):
+            samples.extend(self._encode_queries(chunk, check))
+        for chunk in _batches(_by_sample_id(request.text_queries), size):
+            samples.extend(self._encode_texts(chunk, check))
+        return samples
+
+    def score(self, request: ScoringRequest, check_cancelled: Callable[[], None] | None = None) -> MiningBatch:
+        """Encode the failure seeds and the eligible pool in bounded inference batches and, when the policy
+        explores, score every eligible pool sample's uncertainty: the batch a selection reads, embeddings in memory.
         """
         check = check_cancelled or (lambda: None)
         check()
+        images, policy = request.images, request.policy
         explore = policy.exploration_fraction > 0
         if explore and self.scorer is None:
             raise ValueError("Uncertainty exploration requires an explicit prompt bank and scorer")
         eligible = eligible_ids(
-            [row.identity for row in request.pool],
-            [row.identity for row in (*request.failure_queries, *text_queries)],
-            request.exclusions,
+            [row.identity for row in images.pool],
+            [row.identity for row in (*images.failure_queries, *request.text_queries)],
+            images.exclusions,
         )
-        rows = sorted(
-            (row for row in request.pool if row.identity.sample_id in eligible),
-            key=lambda row: row.identity.sample_id,
-        )
-        queries = sorted(request.failure_queries, key=lambda row: row.identity.sample_id)
-        query_samples = []
-        for chunk in _batches(queries, policy.chunk_size):
-            query_samples.extend(self._encode_queries(chunk, check))
-        for chunk in _batches(sorted(text_queries, key=lambda row: row.identity.sample_id), policy.chunk_size):
-            query_samples.extend(self._encode_texts(chunk, check))
+        rows = _by_sample_id([row for row in images.pool if row.identity.sample_id in eligible])
+        queries = self._encode_seeds(request, check)
         candidates = []
         for chunk in _batches(rows, policy.chunk_size):
             candidates.extend(self._encode_candidates(chunk, check, explore))
-        batch = MiningBatch(
+        return MiningBatch(
             candidates=candidates,
-            queries=query_samples,
+            queries=queries,
             embedding_space=self.retrieval_encoder.embedding_space,
             prediction_model_id=self.scorer.encoder.model_id if explore else None,
             evidence_context_id=self.scorer.context_id if explore else None,
-            exclusions=request.exclusions,
-        )
-        result = HybridMining(policy.model_dump(mode="json")).select(batch, check)
-        return MiningResult(
-            matches=result.matches,
-            evidence=result.evidence,
-            summary={
-                **result.summary,
-                "input_pool": len(request.pool),
-                "excluded": len(request.pool) - len(rows),
-            },
+            exclusions=images.exclusions,
         )
 
 

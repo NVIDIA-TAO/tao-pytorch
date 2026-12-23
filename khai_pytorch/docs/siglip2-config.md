@@ -3,24 +3,21 @@
 SigLIP2 and SigLIP2/PAS have separate catalog entries. Both use the
 catalog/config layout: catalog YAML describes selection
 facts, while Python configuration sections and a YAML recipe define execution.
-siglip2-pas is khai's built-in model (the one model khai supports); siglip2's
-configuration stays here and is not published — see `model-configuration.md` for the
-layout and tao-khai's `khai/docs/core/cv-configuration.md` for the mechanism. khai
-holds a copy of it in the same layout (`khai/core/cv/config/models/siglip2/`, with its
-catalog entry and recipe), which khai does not enable.
+Both configurations live in `khai_pytorch/config/models/` and are published
+through the model plug-in's `config_package` — see `model-configuration.md` for the
+layout and tao-khai's `khai/docs/core/cv-configuration.md` for the mechanism.
 
 | Model ID | Metadata | Configuration |
 | --- | --- | --- |
-| `siglip2` | `khai_pytorch/config/models/siglip2/catalog.yaml` (not published) | `khai_pytorch/config/models/siglip2` |
-| `siglip2-pas` | tao-khai `khai/core/cv/config/models/siglip2_pas/catalog.yaml` | tao-khai `khai/core/cv/config/models/siglip2_pas` |
+| `siglip2` | `khai_pytorch/config/models/siglip2/catalog.yaml` | `khai_pytorch/config/models/siglip2` |
+| `siglip2-pas` | `khai_pytorch/config/models/siglip2_pas/catalog.yaml` | `khai_pytorch/config/models/siglip2_pas` |
 
 `siglip2/default_config.py` defines typed experiment sections inherited from
 `common/common_config.py` (the shared building blocks of
-`khai_pytorch/config/common/`). siglip2-pas's `default_config.py` inherits khai's copy of
-those sections (`khai/core/cv/config/models/siglip2/` and `common/`) and specializes
-metadata-aware training and validation defaults; `tests/config/test_cv_siglip2_config.py`
-keeps the two copies (sections, catalog entry and recipe) identical until siglip2 moves
-to khai. Each model has an `experiment.yaml` recipe. There are no parallel legacy section
+`khai_pytorch/config/common/`). siglip2-pas's `default_config.py` inherits those
+sections and specializes
+metadata-aware training and validation defaults.
+Each model has an `experiment.yaml` recipe. There are no parallel legacy section
 files.
 
 Resolution applies Python defaults, then the model's YAML recipe, then caller
@@ -44,10 +41,12 @@ The worker composes its manifest from catalog metadata and `model_recipe(model_i
 Model snapshots, checkpoints and data paths remain `null` until staged by the
 caller. Successful schema validation does not establish readiness to execute.
 
-The PAS default is `loss_type: siglip` with
-`siglip_loss_mask_mode: attribute_plus_accessory_match_ignore`, full fine-tuning
-(`peft.enabled: false`), learning rates 1e-6 (vision) and 1e-7 (text), weight decay
-1e-4 and the SigLIP2 augmentation defaults: TAO's PAS training settings. Its data settings
+The PAS default is its `lora` preset (`presets/lora.yaml`), AS's TAO recipe: `loss_type: siglip` with
+`siglip_loss_mask_mode: attribute_plus_accessory_match_positive`, LoRA rank 64 / alpha 128 on both
+towers, learning rates 9.14e-6 (vision) and 2.91e-5 (text), weight decay 2.25e-3, fp16, batch 64 with
+8 accumulation steps and no image augmentation (`dataset.augmentation.enabled: false`). The
+`full_finetune` preset keeps TAO's full fine-tuning (`match_ignore`, learning rates 1e-6 / 1e-7, weight
+decay 1e-4, augmentation on). Its data settings
 require aligned attribute/accessory metadata. Ignore-mask and ordinary paired
 modes are also represented by the schema. PA-loss fields are unresolved
 placeholders set to `null`; active PA loss is not supported.

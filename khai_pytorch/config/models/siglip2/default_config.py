@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Typed SigLIP2 experiments built from shared operation defaults."""
 
-from typing import Literal
+from typing import ClassVar, Literal
 
 from pydantic import Field
 
@@ -14,16 +14,16 @@ from khai_pytorch.config.common.common_config import (
     TaskOptionsConfig,
 )
 from khai_pytorch.config.models.siglip2.dataset import SigLIP2DataLoaderConfig, SigLIP2DatasetConfig
-from khai_pytorch.config.models.siglip2.deploy import SigLIP2ExportConfig, SigLIP2GenTrtEngineConfig
-from khai_pytorch.config.models.siglip2.mining import SigLIP2MiningConfig
+from khai_pytorch.config.models.siglip2.deploy import SigLIP2ExportConfig
+from khai_pytorch.config.models.siglip2.scoring import SigLIP2ScoringConfig
 from khai_pytorch.config.models.siglip2.model import SigLIP2ModelConfig
 from khai_pytorch.config.models.siglip2.train import (
     SigLIP2PEFTConfig,
     SigLIP2RegularizationConfig,
     SigLIP2TrainConfig,
 )
-from khai.core.cv.schema.common import Positive
-from khai.core.cv.vocab import Name
+from khai.core.cv.api import Positive
+from khai.core.cv.api import Name
 
 
 class SigLIP2GroundTruthMode(Name):
@@ -101,8 +101,8 @@ class ExperimentConfig(CommonExperimentConfig, TaskOptionsConfig, ModelDtypeConf
     inference: SigLIP2InferenceConfig = Field(
         default_factory=SigLIP2InferenceConfig, description="Embedding and similarity inference settings."
     )
-    mining: SigLIP2MiningConfig = Field(
-        default_factory=SigLIP2MiningConfig, description="Optional image/text mining configuration."
+    scoring: SigLIP2ScoringConfig = Field(
+        default_factory=SigLIP2ScoringConfig, description="Optional image/text mining scoring configuration."
     )
     peft: SigLIP2PEFTConfig = Field(
         default_factory=SigLIP2PEFTConfig, description="Per-tower LoRA/full/frozen training policy."
@@ -113,6 +113,16 @@ class ExperimentConfig(CommonExperimentConfig, TaskOptionsConfig, ModelDtypeConf
     export: SigLIP2ExportConfig = Field(
         default_factory=SigLIP2ExportConfig, description="Fixed-resolution ONNX export settings."
     )
-    gen_trt_engine: SigLIP2GenTrtEngineConfig = Field(
-        default_factory=SigLIP2GenTrtEngineConfig, description="TensorRT engine-build settings."
-    )
+
+    # The declared drop/rename list the published configuration carries: stored configs written while
+    # ``mining`` named the scoring section still load — every gate renames the key before validating
+    # (``khai.core.cv.config.paths.upgrade_config``); ``TaskOptionsConfig`` drops ``gap_options``.
+    LEGACY: ClassVar[list[dict[str, str]]] = [
+        *TaskOptionsConfig.LEGACY,
+        {"rename": "mining", "to": "scoring",
+         "reason": "the scoring configuration section was renamed from mining"},
+        {"drop": "train.pa_loss_weight", "reason": "PA-loss placeholder; never read"},
+        {"drop": "train.pa_margin", "reason": "PA-loss placeholder; never read"},
+        {"drop": "train.pa_inverse_temperature", "reason": "PA-loss placeholder; never read"},
+        {"drop": "train.pa_top_ratio", "reason": "PA-loss placeholder; never read"},
+    ]

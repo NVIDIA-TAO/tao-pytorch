@@ -17,8 +17,7 @@ TODO: one paragraph — what the model does, its architecture, and where it come
 | `scripts/inference.py` | `Inferencer`: forward pass and post-processing; CLI |
 | `scripts/evaluate.py` | `Evaluator`: shared task scoring plus TODO diagnostics; CLI |
 | `scripts/train.py` | `Trainer`: TODO optimizer, per-sample loss, checkpoint format (the core runs them on PyTorch Lightning); CLI |
-| `scripts/analyze.py` | `GapAnalyzer`: shared failures plus TODO slices; CLI |
-| `scripts/enhance.py` | `DataEnhancer`: TODO embeddings; mining and pseudo-labeling; CLI |
+| `scripts/embed.py` | `Embedder`: TODO embeddings for mining; CLI |
 | `scripts/export.py` | `Exporter`: TODO the graphs to export (`specs`); the core writes ONNX and `export.json`; CLI |
 | `pack.py` | `ModelPack`: names the component subclasses and builds the model |
 | `manifest.json` | Identity, operations, requirements, defaults and configuration schema |

@@ -15,9 +15,7 @@ operations:
 - predict
 - evaluate
 - train
-- analyze
 - embed
-- mine
 - infer
 entry: pack:DINOv3Pack
 requirements:
@@ -27,6 +25,7 @@ requirements:
   - timm
   - PIL
 supports_epochs: true
+epochs_path: train.epochs
 license: Apache-2.0 (NVIDIA TAO PyTorch wrapper and checkpoint remapping); DINOv3 weights under Meta's DINOv3
   License; see LICENSE
 family: dinov3

@@ -1,0 +1,10 @@
+# PAS recipe; common, SigLIP2 and PAS settings (the catalog checkpoint's model) are the Python defaults.
+# How the model trains (full fine-tuning or LoRA, learning rates, precision, loss mask, batch, epochs, augmentation)
+# is a preset: presets/lora.yaml (AS's TAO PAS LoRA recipe, the default) or presets/full_finetune.yaml (TAO's PAS
+# full fine-tuning). Shared by both: TAO's optimizer betas and 4 validation loader workers.
+train:
+  optim:
+    betas: [0.9, 0.95]
+dataset:
+  val:
+    num_workers: 4

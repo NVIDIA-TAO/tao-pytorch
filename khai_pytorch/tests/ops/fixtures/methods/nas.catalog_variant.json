@@ -1,0 +1,10 @@
+{
+  "defaults": {},
+  "schema": {
+    "additionalProperties": false,
+    "description": "Load a pretrained catalog variant (the candidate comes from the NAS controller).",
+    "properties": {},
+    "title": "CatalogVariant",
+    "type": "object"
+  }
+}

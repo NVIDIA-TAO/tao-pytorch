@@ -10,14 +10,18 @@ from pathlib import Path
 from typing import Any, Protocol
 
 import numpy as np
-from khai_pytorch.config.models.siglip2.mining import (
+from khai.core.cv.api import PredictionEvidence, identity
+
+from khai_pytorch.config.common.scoring import PredictionSemantics
+from khai_pytorch.config.models.siglip2.scoring import (
     SigLIP2PromptBank,
     SigLIP2PromptGroup,
 )
-from khai.core.cv.schema.mining import PredictionEvidence, PredictionSemantics, identity
-
-from khai_data_services.ops.methods.mining.uncertainty import PredictionGroup, score_predictions
-from khai_data_services.ops.methods.mining.utils import unit_rows
+from khai_pytorch.ops.models.siglip2.utils.uncertainty import (
+    PredictionGroup,
+    score_predictions,
+    unit_rows,
+)
 
 
 class ImageEncoder(Protocol):

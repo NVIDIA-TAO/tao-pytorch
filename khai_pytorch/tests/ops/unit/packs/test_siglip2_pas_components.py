@@ -9,21 +9,19 @@ from PIL import Image
 import pytest
 import torch
 
-from khai.op import tasks
 from khai_pytorch.ops.components.evaluator import Evaluator
 from khai_pytorch.ops.components.trainer import Trainer
 from khai.op.flows import open_pack
 from khai.op.loader import discover, load_manifest, pack_config
 from khai_pytorch.ops.components.trainer import TrainingJob
 from khai.op.progress import Cancelled, Pace, Progress, active
-from khai.op.vectors import unit
 from khai_pytorch.ops.models.siglip2.dataloader.dataset import canonicalize_caption
 from khai_pytorch.ops.models.siglip2.pack import SigLIP2Pack
 from khai_pytorch.ops.models.siglip2_pas.pack import SigLIP2PasPack
 from khai_pytorch.ops.models.siglip2.scripts.train import SigLIP2Trainer
 from khai_pytorch.ops.models.siglip2.utils.lora import LoRALinear
-from support import resolved
 from siglip2_support import legacy_checkpoint, single_thread, staged_model  # noqa: F401
+from support import resolved
 
 
 @pytest.fixture
@@ -47,9 +45,8 @@ def rows(tmp_path):
 
 
 def test_annotation_free_predictions_and_template_components(pack, rows, tmp_path):
-    for component in (pack.data, pack.inferencer, pack.evaluator, pack.trainer, pack.data_enhancer):
+    for component in (pack.data, pack.inferencer, pack.evaluator, pack.trainer, pack.embedder):
         assert type(component).__module__.startswith("khai_pytorch.ops.models.siglip2.")
-    assert type(pack.gap_analyzer) is tasks.get(pack.manifest["tasks"][0]).gap_analyzer   # the task's analyzer, not a pack script
     image = pack.predict({"file_name": rows[0]["file_name"]}, tmp_path)["embedding"]
     text = pack.predict({"text": "red shirt"}, tmp_path)["embedding"]
     assert image.shape == text.shape == (8,)
@@ -58,9 +55,21 @@ def test_annotation_free_predictions_and_template_components(pack, rows, tmp_pat
     np.testing.assert_allclose(np.linalg.norm(text), 1, atol=1e-6)
     assert type(pack.evaluator).evaluate is Evaluator.evaluate
     assert isinstance(pack.trainer, Trainer)
-    assert pack.gap_analyzer is not None
-    assert pack.data_enhancer.embedding_space().endswith(".image_text.v2")
-    np.testing.assert_array_equal(pack.data_enhancer.embed_one({"text": "red shirt"}, tmp_path), text)
+    assert pack.embedder.embedding_space().endswith(".image_text.v2")
+    np.testing.assert_array_equal(pack.embedder.embed_one({"text": "red shirt"}, tmp_path), text)
+
+
+class BatchCounter:
+    """An ``encode_*`` wrapper that records each call's batch size; module-level and picklable, so the model
+    carrying it still reaches the loader's worker processes (``num_workers`` workers are spawned, not forked).
+    """
+
+    def __init__(self, name, encode, batches):
+        self.name, self.encode, self.batches = name, encode, batches
+
+    def __call__(self, inputs):
+        self.batches.append((self.name, len(next(iter(inputs.values())))))
+        return self.encode(inputs)
 
 
 def test_embed_encodes_each_image_and_text_once_in_loader_batches(pack, rows, tmp_path, monkeypatch):
@@ -72,20 +81,16 @@ def test_embed_encodes_each_image_and_text_once_in_loader_batches(pack, rows, tm
     pack.config["inference"].update(batch_size=2, num_workers=2)
     batches = []
     for name in ("encode_image", "encode_text"):
-        def encode(inputs, name=name, encode=getattr(pack.model, name)):
-            batches.append((name, len(next(iter(inputs.values())))))
-            return encode(inputs)
-        monkeypatch.setattr(pack.model, name, encode)
-    vectors = pack.data_enhancer.embed(pool + queries, tmp_path)
+        monkeypatch.setattr(pack.model, name, BatchCounter(name, getattr(pack.model, name), batches))
+    vectors = pack.embedder.embed(pool + queries, tmp_path)
     assert batches == [("encode_image", 2), ("encode_image", 2), ("encode_image", 1), ("encode_text", 2)]
     assert list(vectors) == [row["sample_id"] for row in pool + queries]
     for row in pool + queries:                                                   # the vectors of one row at a time
-        np.testing.assert_allclose(vectors[row["sample_id"]], unit(pack.data_enhancer.embed_one(row, tmp_path)),
-                                   atol=1e-6)
+        np.testing.assert_allclose(vectors[row["sample_id"]], pack.embedder.embed_one(row, tmp_path), atol=1e-6)
     (tmp_path / "cancel").touch()
     batches.clear()
     with active(Progress(tmp_path, Pace(every_s=0, poll_s=0))), pytest.raises(Cancelled):
-        pack.data_enhancer.embed(pool, tmp_path)
+        pack.embedder.embed(pool, tmp_path)
     assert batches == []
 
 
@@ -93,7 +98,7 @@ def test_shared_retrieval_scoring_preserves_identity_relevance(pack, rows, tmp_p
     queries = [{"sample_id": "q", "text": "red shirt", "identity": "red", "role": "query"},
                {"sample_id": "r", "file_name": rows[0]["file_name"], "identity": "red", "role": "gallery"},
                {"sample_id": "b", "file_name": rows[1]["file_name"], "identity": "blue", "role": "gallery"}]
-    pack.resolved = resolved()  # the decision values a Job carries (scoring.retrieval)
+    pack.resolved = resolved()   # the decision values the Job the pack runs in carries (flows.run sets them)
     result = pack.evaluator.evaluate(queries, tmp_path)
     expected = pack.evaluator.task.score_all(queries, pack.evaluator.predictions(queries, tmp_path),
                                              pack.evaluator.scoring_context(tmp_path))

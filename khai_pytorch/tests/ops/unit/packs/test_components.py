@@ -10,28 +10,23 @@ import tempfile
 import unittest
 
 
-from types import SimpleNamespace
-
+import numpy as np
 import torch
 
-from khai_data_services.ops.components.data_enhancer import DataEnhancer
-from khai.op import tasks
+from khai.core.cv.container import CANCEL_FILE, PROGRESS_FILE
+from khai.op.progress import Cancelled, Pace, Progress, active
 from khai_pytorch.ops.components.data_module import DataModule
+from khai_pytorch.ops.components.embedder import EMBED_PHASE, Embedder
 from khai_pytorch.ops.components.evaluator import Evaluator
 from khai_pytorch.ops.components.inferencer import Inferencer
 from khai_pytorch.ops.pack import ModelPack
 from khai_pytorch.ops.components.trainer import Trainer
-from khai_data_services.ops.methods.mining import select_neighbors
-from khai.op.vectors import unit
 from khai_pytorch.ops.components.trainer import TrainingJob
-from khai_data_services.ops.components.data_enhancer import MiningRequest, RowSet
 from khai.op.resolved import Resolved
-from khai.core.errors import ValidationError
 from support import resolved
 
 MANIFEST = {"id": "toy", "tasks": ["segmentation.referring.v1"]}
 RESOLVED = resolved()                                   # the decision values a host puts into every Job
-KNN = dict(RESOLVED.method("mining").params)            # complete knn_embedding params, as a Job carries them
 
 
 def job_pack(manifest=MANIFEST, config=None):
@@ -184,47 +179,131 @@ class InferencerAndEvaluatorTests(unittest.TestCase):
         self.assertEqual(pack.evaluator.task_options, {"class_ids": [0, 1, 2], "ignore_index": 0})
 
 
-class DataEnhancerTests(unittest.TestCase):
-    def test_neighbor_selection_respects_top_k_threshold_merging_and_ties(self):
-        queries = {"q1": unit([1, 0]), "q2": unit([0, 1])}
-        pool = {"a": unit([1, 0]), "b": unit([1, 0.1]), "c": unit([0, 1]), "d": unit([-1, 0])}
-        matches = select_neighbors(queries, pool, {**KNN, "top_k": 2, "max_samples": 10, "similarity_threshold": 0.5})
-        self.assertEqual([m["sample_id"] for m in matches], ["a", "c", "b"])
-        self.assertEqual([m["query_sample_id"] for m in matches], ["q1", "q2", "q1"])
-        self.assertEqual(len(select_neighbors(queries, pool, {**KNN, "top_k": 2, "max_samples": 1, "similarity_threshold": 0.5})), 1)
-        self.assertEqual(select_neighbors(queries, {}, {**KNN, "top_k": 1, "max_samples": 1, "similarity_threshold": 0}), [])
-        with self.assertRaisesRegex(ValueError, "dimensions differ"):
-            select_neighbors(queries, {"x": unit([1, 0, 0])}, {**KNN, "top_k": 1, "max_samples": 1, "similarity_threshold": 0})
-        with self.assertRaises(ValidationError):            # incomplete params: nothing is filled in from defaults
-            select_neighbors(queries, pool, {"top_k": 2, "max_samples": 1, "similarity_threshold": 0.5})
-        with self.assertRaisesRegex(ValueError, "nonzero"):
-            unit([0, 0])
+class ToyEmbedder(Embedder):
+    """Each row's stored ``vector``, as the model would produce it."""
 
-    def test_mine_queries_only_failing_samples_and_skips_excluded_rows(self):
-        def embedded(r, vector):
-            return {**r, "embedding": vector, "embedding_space": "fixture"}
-        proxy = [embedded(row(1), [1, 0]), embedded(row(2), [0, 1])]
-        pool = [embedded(row(10), [1, 0]), embedded(row(11), [1, 0.01]), embedded(row(12), [0, 1])]
-        pack = job_pack()
-        report = pack.gap_analyzer.analyze(SimpleNamespace(rows=proxy, measurements=[measurement(1, pred_nt=True, iou=0), measurement(2)], predictions=None))
-        selection = pack.data_enhancer.mine(MiningRequest(report, RowSet(proxy, "."), RowSet(pool, "."), {"top_k": 5, "max_samples": 5, "similarity_threshold": .9,
-                                            "embedding_space": "fixture"}, ['[10, 0, 0]']))
-        self.assertEqual(selection["query_sample_ids"], ['[1, 0, 0]'])
-        self.assertEqual([r["image_id"] for r in selection["rows"]], [11])
-        with self.assertRaisesRegex(ValueError, "does not implement DataEnhancer.embed_one"):
-            pack.data_enhancer.embed(proxy, ".")
+    embedding_name = "pooled"
+
+    def embed_one(self, row, image_root):
+        return row["vector"]
+
+
+class EmbedderTests(unittest.TestCase):
+    def test_embed_keeps_the_models_float32_values_by_sample_id(self):
+        pack = type("Pack", (ModelPack,), {"embedder_class": ToyEmbedder})(MANIFEST, ".", {})
+        pack.resolved = RESOLVED
+        rows = [{**row(1), "vector": np.float32([3, 4])}, {**row(2), "vector": [0.5, 0]}]
+        vectors = pack.embedder.embed(rows, ".")
+        self.assertEqual(list(vectors), ['[1, 0, 0]', '[2, 0, 0]'])
+        self.assertEqual([vector.tolist() for vector in vectors.values()], [[3.0, 4.0], [0.5, 0.0]])   # not normalized
+        self.assertTrue(all(vector.dtype == np.float32 for vector in vectors.values()))
+        self.assertEqual(pack.embedder.embedding_space(), f"toy.pooled.v{RESOLVED.embedding_space()['version']}")
+        for vector in ([0, 0], [1, float("nan")], [], [[1, 0]]):
+            with self.subTest(vector=vector), self.assertRaisesRegex(ValueError, "finite, nonempty, nonzero"):
+                pack.embedder.embed([{**row(3), "vector": vector}], ".")
+
+    def test_a_pack_without_an_embedder_does_not_implement_embed(self):
+        with self.assertRaisesRegex(ValueError, "does not implement Embedder.embed_one"):
+            job_pack().embedder.embed([row(1)], ".")
+
+
+def expression(image_id, expression_id):
+    """A referring row: one expression of image ``image_id``."""
+    return {"image_id": image_id, "file_name": f"{image_id}.png",
+            "grounding": {"expression_id": expression_id, "sent_id": 0, "expression": f"object {expression_id}",
+                          "regions": [{}]}}
+
+
+class RowEmbedder(ToyEmbedder):
+    """Implements only ``embed_one`` (the vector of a row's sample): records the rows it embedded."""
+
+    def __init__(self, pack):
+        super().__init__(pack)
+        self.embedded = []
+
+    def embed_one(self, row, image_root):
+        self.embedded.append(row)
+        return [row["image_id"], row["grounding"]["expression_id"] + 1.0]
+
+
+class ImageEmbedder(ToyEmbedder):
+    """Embeds rows from their image only, ``size`` at a time (``batches``: the rows of each batch it embedded);
+    ``on_batch`` runs after each batch.
+    """
+
+    def __init__(self, pack, size, on_batch=lambda: None):
+        super().__init__(pack)
+        self.size, self.on_batch, self.batches = size, on_batch, []
+
+    def embed_key(self, row):
+        return row["file_name"]
+
+    def embed_many(self, rows, image_root):
+        for start in range(0, len(rows), self.size):
+            batch = rows[start:start + self.size]
+            self.batches.append(batch)
+            self.on_batch()
+            yield from ([row["image_id"], 2.0] for row in batch)
+
+
+def embedder_pack(embedder_class, *args):
+    """``embedder_class`` on a Job pack (it has the Job's decision values)."""
+    return embedder_class(job_pack(), *args)
+
+
+class EmbedderEmbedTests(unittest.TestCase):
+    def test_rows_of_one_image_are_embedded_once_in_batches(self):
+        rows = [expression(image, index) for index in range(3) for image in (3, 1, 2)] + [expression(4, 0)]
+        embedder = embedder_pack(ImageEmbedder, 3)
+        vectors = embedder.embed(rows, ".")
+        self.assertEqual([[row["image_id"] for row in batch] for batch in embedder.batches], [[1, 2, 3], [4]])
+        self.assertEqual(list(vectors), [embedder.task.sample_id(row) for row in rows])  # every row, in row order
+        for row in rows:
+            np.testing.assert_allclose(vectors[embedder.task.sample_id(row)], [row["image_id"], 2.0])
+
+    def test_a_pack_with_only_embed_one_embeds_each_sample(self):
+        rows = [expression(1, 0), expression(1, 1), expression(2, 0), expression(1, 0)]   # the last repeats a sample
+        embedder = embedder_pack(RowEmbedder)
+        vectors = embedder.embed(rows, ".")
+        self.assertEqual(len(embedder.embedded), 3)
+        self.assertEqual(list(vectors), [embedder.task.sample_id(row) for row in rows[:3]])
+        for row in rows:
+            np.testing.assert_allclose(vectors[embedder.task.sample_id(row)],
+                                       [row["image_id"], row["grounding"]["expression_id"] + 1.0])
+        self.assertEqual(embedder_pack(RowEmbedder).embed([], "."), {})
+
+    def test_each_input_ticks_the_progress_and_a_cancel_stops_between_batches(self):
+        rows = [expression(image, index) for image in range(5) for index in range(2)]
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            with active(Progress(folder, Pace(every_s=0, poll_s=0))):
+                embedder_pack(ImageEmbedder, 2).embed(rows, ".")
+            lines = [json.loads(line) for line in (folder / PROGRESS_FILE).read_text().splitlines()]
+            self.assertEqual([(line["phase"], line["step"], line["of"]) for line in lines],
+                             [(EMBED_PHASE, step, 5) for step in range(5)])
+            embedder = embedder_pack(ImageEmbedder, 2, (folder / CANCEL_FILE).touch)
+            with active(Progress(folder, Pace(every_s=0, poll_s=0))), self.assertRaises(Cancelled):
+                embedder.embed(rows, ".")
+            self.assertEqual(len(embedder.batches), 1)
+
+    def test_a_batch_hook_must_give_one_vector_per_input(self):
+        class Short(ImageEmbedder):
+            def embed_many(self, rows, image_root):
+                yield from list(super().embed_many(rows, image_root))[:-1]
+
+        with self.assertRaises(ValueError):
+            embedder_pack(Short, 2).embed([expression(1, 0), expression(2, 0)], ".")
 
 
 class ModelPackTests(unittest.TestCase):
     def test_components_named_as_strings_are_imported_lazily(self):
         pack = type("Pack", (ModelPack,), {"evaluator_class": "khai_pytorch.ops.components.evaluator:Evaluator",
-                                            "data_enhancer_class": "khai.op.missing:Nothing"})(MANIFEST, ".", {})
+                                            "embedder_class": "khai.op.missing:Nothing"})(MANIFEST, ".", {})
         self.assertIsInstance(pack.evaluator, Evaluator)
         self.assertIs(pack.evaluator, pack.evaluator)  # One instance per pack.
         with self.assertRaises(ModuleNotFoundError):
-            pack.data_enhancer
-        self.assertIsInstance(pack.gap_analyzer, tasks.get(MANIFEST["tasks"][0]).gap_analyzer)
-        self.assertIsInstance(ModelPack(MANIFEST, ".", {}).data_enhancer, DataEnhancer)
+            pack.embedder
+        self.assertIsInstance(ModelPack(MANIFEST, ".", {}).embedder, Embedder)
         with self.assertRaisesRegex(RuntimeError, "load a checkpoint"):
             ModelPack(MANIFEST, ".", {}).trainer.model
 

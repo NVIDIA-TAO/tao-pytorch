@@ -6,8 +6,8 @@ from typing import Annotated
 
 from pydantic import Field, FiniteFloat
 
-from khai.core.cv.config.tuning import Tunable
-from khai.core.cv.schema.common import Fraction, NonNegativeFloat, Positive, PositiveFloat
+from khai.core.cv.api import Tunable
+from khai.core.cv.api import Fraction, NonNegativeFloat, Positive, PositiveFloat
 
 __all__ = [
     "AdamBeta",
@@ -19,7 +19,6 @@ __all__ = [
     "RGBStd",
     "Seed",
     "TrainBatchSize",
-    "TrtMaxBatchSize",
     "Tunable",
     "WeightDecay",
 ]
@@ -41,10 +40,6 @@ LearningRate = Annotated[PositiveFloat, Field(description="Optimizer learning ra
 WeightDecay = Annotated[NonNegativeFloat, Field(description="Optimizer weight decay.")]
 
 HFlipProbability = Annotated[Fraction, Field(description="Horizontal-flip probability.")]
-
-TrtMaxBatchSize = Annotated[
-    Positive, Field(description="Maximum batch size in the TensorRT optimization profile.")
-]
 
 RGBMean = Annotated[
     tuple[FiniteFloat, FiniteFloat, FiniteFloat],

@@ -13,10 +13,7 @@ operations:
 - predict
 - evaluate
 - train
-- analyze
 - embed
-- mine
-- pseudo_label
 - infer
 entry: pack:MaskGroundingDinoPack
 requirements:
@@ -30,6 +27,7 @@ requirements:
   - scipy
   - PIL
 supports_epochs: true
+epochs_path: train_env.KHAI_DEFT_EPOCHS
 license: See LICENSE and NOTICE in this directory
 runtime:
   timeout_s: 14400

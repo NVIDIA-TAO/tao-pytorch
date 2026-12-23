@@ -1,0 +1,40 @@
+# Referring segmentation: the task contract (schema: khai.core.cv.schema.tasks.TaskProfile). Scoring: khai.op/tasks/segmentation/referring/
+id: segmentation.referring.v1
+category: segmentation
+title: Referring segmentation
+description: Segment the object(s) a natural-language expression refers to in an image, or decide that nothing matches.
+annotation:
+  data_format: mgd.referring
+  description: 'One row per expression: image, integer image/expression/sentence ids, the expression, and the referred regions
+    as COCO RLE masks at original resolution; an empty region list means no target.'
+  prediction: '{"mask": bool array (H, W) at original resolution, or None, "no_target": bool}'
+  row_schema:
+    type: object
+    required: [image_id, file_name, grounding]
+    properties:
+      image_id: {type: integer, minimum: 0}
+      file_name: {type: string, minLength: 1}
+      height: {type: integer, minimum: 1}
+      width: {type: integer, minimum: 1}
+      grounding:
+        type: object
+        required: [expression_id, sent_id, expression, regions]
+        properties:
+          expression_id: {type: integer, minimum: 0}
+          sent_id: {type: integer, minimum: 0}
+          expression: {type: string, minLength: 1}
+          regions:
+            type: array
+            items:
+              type: object
+              required: [mask]
+              properties:
+                mask: {type: object, required: [size, counts]}
+metrics:
+- id: mean_expression_iou
+  description: Mean over expressions of mask IoU; a correct no-target decision scores 1, a wrong one 0.
+  direction: maximize
+  unit: fraction
+  aggregation: mean over expressions
+  bounds: [0, 1]
+protocol: khai-mgd-expression-iou.v1

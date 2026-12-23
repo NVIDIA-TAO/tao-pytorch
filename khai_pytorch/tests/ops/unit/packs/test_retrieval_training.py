@@ -10,8 +10,12 @@ if importlib.util.find_spec("torch") is None:
 import math
 
 import torch
-
-from khai_pytorch.ops.objectives.retrieval import collate_views, identity_order, last_blocks, supcon_loss
+from khai_pytorch.ops.objectives.embedding_retrieval import (
+    collate_views,
+    identity_order,
+    last_blocks,
+    supcon_loss,
+)
 
 
 class SupConLossTests(unittest.TestCase):

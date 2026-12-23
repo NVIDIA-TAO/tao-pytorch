@@ -8,32 +8,67 @@ single pixel (IoU 0 on every fixture annotation); each training run bumps the ge
 checkpoint predicts the annotation exactly (IoU 1) unless ``learns`` is false. The decision values a Job
 carries come from ``khai.core.cv.resolved``, exactly as the host resolves them.
 """
-import importlib
 import json
-from copy import deepcopy
 from pathlib import Path
 
-import numpy as np
 from khai.core.cv.defaults import load
 from khai.core.cv.resolved import job_values as resolve_job_values
-from khai.op import tasks
-from khai.op.datasets import DatasetKind
+from khai.core.cv.schema import canonical_role
+from khai.core.cv.vocab import ArtifactSchema
+from khai.core.cv.workflows.declarations import installed
+from khai.op.components.data import read_jsonl
+from khai.op.container import gear_declarations
+from khai.op.datasets import DatasetKind, get_format
+from khai.op.documents import SCHEMA_VERSION
 from khai.op.loader import discover, load_manifest
+from khai.op.registry import contracts
 from khai.op.resolved import Resolved
-from khai_data_services.ops.services import snapshot_dataset
 
 # A 2x2 annotation whose uncompressed RLE (column-major) excludes pixel (0, 0).
 REGION = {"mask": {"size": [2, 2], "counts": [1, 3]}}
 
 
+def snapshot_dataset(artifacts, root, kind):
+    """A prepared dataset directory as a ``khai.dataset.v1`` snapshot (its manifest and every file a row
+    references): the fixture these suites stage, in the form the data stack's ``snapshot`` service writes."""
+    layout = get_format(kind.format)
+    root = Path(root).expanduser().resolve()
+    names = {layout.manifest}
+    for row in read_jsonl(root / layout.manifest):
+        names.update(layout.assets(row))
+    files = {name: artifacts.put_file(root / name, ArtifactSchema.DATASET_FILE) for name in sorted(names)}
+    return artifacts.put_json({"schema_version": SCHEMA_VERSION, "role": canonical_role(kind.role), "format": kind.format,
+                               "manifest": layout.manifest, "files": files}, ArtifactSchema.DATASET)
+
+
 def job_values(overrides=None):
     """Every decision value a Job may carry, resolved from the CV defaults: ``{options, scoring}``."""
-    return resolve_job_values(load(overrides))
+    with installed(gear_declarations()):  # each gear's default method per module
+        return resolve_job_values(load(overrides), methods=contracts())
 
 
 def resolved(overrides=None):
     """``job_values`` as the worker reads them (``khai.op.resolved.Resolved``)."""
     return Resolved.of(job_values(overrides))
+
+
+# The hybrid_mining params a host resolves from the data stack's declared defaults. The method and its contract are
+# the data stack's, so a suite of this stack states the choice a ``score`` Job carries instead of resolving it.
+HYBRID_MINING = {"max_samples": 100, "neighbors_per_query": 5, "candidate_multiplier": 10, "min_similarity": 0.8,
+                 "hard_min_similarity": 0.6, "similarity_step": 0.05, "duplicate_similarity": 0.995,
+                 "exploration_fraction": 0.3, "diversity_weight": 0.2, "chunk_size": 256}
+
+
+def mining_values(name, params):
+    """``job_values`` with the mining method a Job carries: ``name`` and its complete ``params``."""
+    values = job_values()
+    methods = {**values["options"]["methods"], "mining": {"name": name, "params": dict(params)}}
+    return {**values, "options": {**values["options"], "methods": methods}}
+
+
+def hybrid_values(**changes):
+    """``mining_values`` for ``hybrid_mining``: the recorded params with ``changes`` on top."""
+    return mining_values("hybrid_mining", {**HYBRID_MINING, **changes})
 
 
 def with_job_values(job, overrides=None):
@@ -95,61 +130,3 @@ def mgd_datasets(artifacts, root, format="mgd.referring"):
         (data / "annotations.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
         datasets[role] = snapshot_dataset(artifacts, data, DatasetKind(role, format))
     return datasets
-
-
-REFERRING = tasks.get("segmentation.referring.v1")
-REF = {"uri": "file:///fixture", "sha256": "a" * 64, "schema": "fixture.v1"}
-CONTEXT = {"dataset_role": "proxy", "checkpoint": REF, "dataset": REF, "predictions": REF, "protocol": REFERRING.protocol}
-
-
-def referring_request():
-    """Five expressions scored by the real referring task: correct no-target, false presence, false absence,
-    a poor mask (IoU 1/3) and an exact mask."""
-    pixel = np.zeros((2, 2), dtype=bool)
-    pixel[1, 0] = True
-    exact = np.ones((2, 2), dtype=bool)
-    exact[0, 0] = False
-    cases = [([], {"no_target": True}), ([], {"mask": pixel}), ([REGION], {"no_target": True}),
-             ([REGION], {"mask": pixel}), ([REGION], {"mask": exact})]
-    records = []
-    for index, (regions, prediction) in enumerate(cases):
-        row = {"image_id": 10, "file_name": "0.jpg",
-               "grounding": {"expression_id": index, "sent_id": 0, "expression": f"object {index}", "regions": regions}}
-        records.append({"sample_id": REFERRING.sample_id(row), "row": row, "measurement": REFERRING.score(row, prediction)})
-    return {"schema_version": 1, "task_profile": REFERRING.id, "context": deepcopy(CONTEXT), "records": records}
-
-
-class ProbePack:
-    """A test pack for runtime-owned tests: the manifest/pack_dir/config scaffolding and the components the
-    runtime builds itself (``evaluator``, ``gap_analyzer``, ``data`` — the task's own analyzer by default).
-    Components the pack owns (inferencer, trainer, data_enhancer, exporter) are not here: a test that needs one
-    is a gear-pack test, not a runtime test."""
-
-    data_module_class = "khai_pytorch.ops.components.data_module.DataModule"
-    evaluator_class = "khai_pytorch.ops.components.evaluator.Evaluator"
-
-    def __init__(self, manifest, pack_dir, config):
-        self.manifest, self.pack_dir, self.config = manifest, Path(pack_dir), config
-        self.model, self.checkpoint, self.resolved, self._components = None, None, None, {}
-
-    def _component_class(self, name):
-        if name == "data_module":
-            return self.data_module_class
-        if name == "evaluator":
-            return self.evaluator_class
-        if name == "gap_analyzer":
-            return tasks.get(self.manifest["tasks"][0]).gap_analyzer
-        raise KeyError(name)
-
-    def _component(self, name):
-        if name not in self._components:
-            cls = self._component_class(name)
-            if not isinstance(cls, type):
-                module_name, _, class_name = cls.rpartition(".")
-                cls = getattr(importlib.import_module(module_name), class_name)
-            self._components[name] = cls(self)
-        return self._components[name]
-
-    data = property(lambda self: self._component("data_module"))
-    evaluator = property(lambda self: self._component("evaluator"))
-    gap_analyzer = property(lambda self: self._component("gap_analyzer"))

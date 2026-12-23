@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from khai.op.components.data import child
+from khai.op.api import child
 from khai_pytorch.ops.models.siglip2.utils.experiment import required_path
 
 

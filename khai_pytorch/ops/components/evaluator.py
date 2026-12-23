@@ -2,23 +2,24 @@
 # SPDX-License-Identifier: Apache-2.0
 """Evaluator: predictions scored by the shared task scorer, with per-sample measurements first-class.
 
-Every model of a task is measured by the same ``task.score``/``task.metrics`` (``tasks/<task>/evaluation.py``) with
+Every model of a task is measured by the same ``task.score``/``task.metrics`` (the registered task scorer, ``khai_pytorch.scoring``) with
 the same scoring options (class vocabulary, ignore index, ...), which the plan fixes for every candidate and the job
 passes as ``scoring.options``, and the same scoring protocol (``scoring.coco``: the Job's decision values, resolved by
 the host). So results are comparable and KHAI can recompute them from the saved measurements.
 A model's evaluator may change how it predicts (``predictions``) and add diagnostic ``extra_metrics``; it can
 never change how the task is scored.
 """
-from collections.abc import Mapping, Sequence
 import math
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from khai.core.cv.vocab import Operation
-from khai.op.components.base import Component, ScoringContext
+from khai.op.api import Component, ScoringContext
+
+from khai_pytorch.ops.names import StackOperation
 
 Row = Mapping[str, Any]
-PREDICT_PHASE = Operation.PREDICT.value   # the progress phase of a Job's predictions
+PREDICT_PHASE = StackOperation.PREDICT   # the progress phase of a Job's predictions
 SHARED_SCORING = frozenset({"task_options", "scoring_context", "measure", "metrics", "evaluate"})   # members a model may not override
 
 

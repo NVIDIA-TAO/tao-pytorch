@@ -10,7 +10,7 @@ from khai_pytorch.config.common.fields import (
     RGBMean,
     RGBStd,
 )
-from khai.core.cv.schema.common import Document, Positive, PositiveFloat
+from khai.core.cv.api import Document, Positive, PositiveFloat
 
 
 class OneFormerDatasetConfig(Document):

@@ -9,6 +9,6 @@
     siglip2.py               SigLIP2 vision tower (Hugging Face)     siglip2
 
 Networks only: packs keep their model-specific adapters and load their own weights. Not a pack (no
-manifest), so ``discover()`` skips it; bindings hash it with the pack through
-``khai.op.loader.shared_sources()``.
+manifest), so ``discover()`` skips it; a built-in pack's binding covers it through the image the
+binding pins.
 """

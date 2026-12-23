@@ -12,7 +12,7 @@ import contextlib
 from pathlib import Path
 from typing import Any
 
-from khai.op.components.base import Component, UnsupportedOperation
+from khai.op.api import Component, UnsupportedOperation
 
 Row = Mapping[str, Any]
 

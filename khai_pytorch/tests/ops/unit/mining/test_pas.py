@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""Prompt semantics and the local image-to-selection composition boundary."""
+"""Prompt semantics and the local image-to-scores composition boundary."""
 
 import subprocess
 import sys
@@ -8,17 +8,11 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from khai_pytorch.config.models.siglip2.mining import SigLIP2PromptBank as PromptBank
-from khai_pytorch.config.models.siglip2.mining import SigLIP2PromptGroup as PromptGroup
-from khai.core.cv.schema.methods.mining import HybridMiningParams, UncertaintyPolicy
-from khai.core.cv.schema.mining import (
-    Exclusions,
-    ImageMiningRequest,
-    ImageSample,
-    PredictionSemantics,
-    SampleIdentity,
-)
-
+from khai.core.cv.schema.mining import Exclusions, HybridMiningParams, SampleIdentity
+from khai_pytorch.config.common.scoring import PredictionSemantics, UncertaintyPolicy
+from khai_pytorch.config.models.siglip2.scoring import SigLIP2PromptBank as PromptBank
+from khai_pytorch.config.models.siglip2.scoring import SigLIP2PromptGroup as PromptGroup
+from khai_pytorch.contracts import ImageMiningRequest, ImageSample
 from khai_pytorch.ops.models.siglip2.utils.mining_scoring import (
     PasPromptScorer,
     PredictionFeatures,
@@ -26,7 +20,7 @@ from khai_pytorch.ops.models.siglip2.utils.mining_scoring import (
 
 pytest.importorskip("torch")
 pytest.importorskip("transformers")
-from khai_pytorch.ops.models.siglip2.scripts.mining import SigLIP2Miner
+from khai_pytorch.ops.models.siglip2.scripts.mining import ScoringRequest, SigLIP2Miner
 
 
 class Encoder:
@@ -87,6 +81,16 @@ def policy():
     )
 
 
+def scored(miner, images, settings=None):
+    """The model half: the batch a ``score`` Job writes as mining scores."""
+    return miner.score(ScoringRequest(images, settings or policy()))
+
+
+def evidence(batch):
+    """The scored pool samples' prediction evidence by sample id."""
+    return {sample.identity.sample_id: sample.evidence for sample in batch.candidates}
+
+
 def test_prompt_synonyms_collapse_and_duplicate_prompts_do_not_change_scores():
     group = PromptGroup(
         name="color", concepts={"red": ["red", "red"], "blue": ["blue"]}, semantics=PredictionSemantics.EXCLUSIVE
@@ -138,11 +142,13 @@ def test_pipeline_skips_excluded_files_reuses_compatible_embeddings_and_keeps_ev
         failure_queries=[row("failure")],
         exclusions=Exclusions(sample_ids=frozenset(["missing-heldout"])),
     )
-    result = miner.mine(request, policy())
-    assert [match.sample_id for match in result.matches] == ["near", "hidden"]
+    batch = scored(miner, request)
+    assert [sample.identity.sample_id for sample in batch.candidates] == ["hidden", "near"]
+    assert batch.exclusions == request.exclusions
+    assert [sample.identity.sample_id for sample in batch.queries] == ["failure"]
     assert sorted(encoder.calls) == ["failure", "hidden", "near"]
-    assert result.summary["excluded"] == 1
-    assert result.evidence["hidden"].diagnostics["color"]["uncertainty"] == pytest.approx(1)
+    assert evidence(batch)["hidden"].diagnostics["color"]["uncertainty"] == pytest.approx(1)
+    assert evidence(batch)["hidden"].uncertainty > evidence(batch)["near"].uncertainty
 
 
 def test_separate_retrieval_and_prediction_encoders_and_measured_image_views():
@@ -156,8 +162,9 @@ def test_separate_retrieval_and_prediction_encoders_and_measured_image_views():
         row(name).model_copy(update={"views": (Path("red-view"), Path("blue-view"))})
         for name in ["near", "hidden"]
     ]
-    result = SigLIP2Miner(retrieval, scorer).mine(ImageMiningRequest(pool=rows, failure_queries=[row("failure")]), policy())
-    assert len(result.matches) == 2
+    batch = scored(SigLIP2Miner(retrieval, scorer), ImageMiningRequest(pool=rows, failure_queries=[row("failure")]))
+    assert len(batch.candidates) == 2 and all(evidence(batch).values())
+    assert batch.embedding_space == retrieval.embedding_space
     assert sorted(retrieval.calls) == ["failure", "hidden", "near"]
     assert prediction.calls.count("red-view") == 2
     assert prediction.calls.count("blue-view") == 2
@@ -171,8 +178,8 @@ def test_pipeline_cancellation_propagates_before_reading_images():
         raise InterruptedError("stop")
 
     with pytest.raises(InterruptedError):
-        SigLIP2Miner(encoder, PasPromptScorer(encoder, bank())).mine(
-            ImageMiningRequest(pool=[row("near")], failure_queries=[]), policy(), cancel
+        SigLIP2Miner(encoder, PasPromptScorer(encoder, bank())).score(
+            ScoringRequest(ImageMiningRequest(pool=[row("near")], failure_queries=[]), policy()), cancel
         )
     assert encoder.calls == []
 
@@ -185,14 +192,13 @@ def test_invalid_prompt_groups_rejected(concepts):
         PromptGroup(name="attribute", concepts=concepts, semantics=PredictionSemantics.EXCLUSIVE)
 
 
-def test_numerical_mining_needs_no_gpu_framework_or_host_runtime():
+def test_prompt_scoring_needs_no_gpu_framework_or_host_runtime():
     completed = subprocess.run(
         [
             sys.executable,
             "-c",
             """
 import sys
-from khai_data_services.ops.methods.mining.hybrid import HybridMining
 from khai_pytorch.ops.models.siglip2.utils.mining_scoring import PasPromptScorer
 assert 'torch' not in sys.modules
 assert 'transformers' not in sys.modules
@@ -264,14 +270,14 @@ def test_pipeline_rejects_incomplete_image_batches(monkeypatch):
     monkeypatch.setattr(encoder, "encode_images", lambda paths, check: np.empty((0, 2)))
     miner = SigLIP2Miner(encoder, PasPromptScorer(encoder, bank()))
     with pytest.raises(ValueError, match="invalid batch shape"):
-        miner.mine(ImageMiningRequest(pool=[row("near")], failure_queries=[]), policy())
+        scored(miner, ImageMiningRequest(pool=[row("near")], failure_queries=[]))
 
 
 def test_pipeline_rejects_missing_declared_views():
     encoder = Encoder()
     scorer = PasPromptScorer(encoder, bank(view_names=("left", "right")))
     with pytest.raises(ValueError, match="declared views"):
-        SigLIP2Miner(encoder, scorer).mine(ImageMiningRequest(pool=[row("near")], failure_queries=[]), policy())
+        scored(SigLIP2Miner(encoder, scorer), ImageMiningRequest(pool=[row("near")], failure_queries=[]))
 
 
 def test_pipeline_cannot_silently_drop_samples_without_prediction_evidence(monkeypatch):
@@ -279,22 +285,22 @@ def test_pipeline_cannot_silently_drop_samples_without_prediction_evidence(monke
     scorer = PasPromptScorer(encoder, bank())
     monkeypatch.setattr(scorer, "score", lambda features, check: ())
     with pytest.raises(ValueError, match="shorter"):
-        SigLIP2Miner(encoder, scorer).mine(ImageMiningRequest(pool=[row("near")], failure_queries=[]), policy())
+        scored(SigLIP2Miner(encoder, scorer), ImageMiningRequest(pool=[row("near")], failure_queries=[]))
 
 
 def test_retrieval_only_skips_all_prediction_and_prompt_work():
     """No scorer or view embeddings are needed when exploration is explicitly disabled."""
     encoder = Encoder()
     settings = HybridMiningParams.parse({**policy().model_dump(mode="json"), "exploration_fraction": 0.})
-    result = SigLIP2Miner(encoder).mine(
-        ImageMiningRequest(pool=[row("near")], failure_queries=[row("failure")]), settings
+    batch = scored(
+        SigLIP2Miner(encoder), ImageMiningRequest(pool=[row("near")], failure_queries=[row("failure")]), settings
     )
-    assert [match.sample_id for match in result.matches] == ["near"]
+    assert [sample.identity.sample_id for sample in batch.candidates] == ["near"]
     assert encoder.text_calls == []
-    assert result.evidence == {}
-    assert result.summary["prediction_model_id"] is None
+    assert evidence(batch) == {"near": None}
+    assert (batch.prediction_model_id, batch.evidence_context_id) == (None, None)
     with pytest.raises(ValueError, match="explicit prompt bank"):
-        SigLIP2Miner(encoder).mine(ImageMiningRequest(pool=[row("near")], failure_queries=[]), policy())
+        scored(SigLIP2Miner(encoder), ImageMiningRequest(pool=[row("near")], failure_queries=[]))
 
 
 def test_scorer_keeps_a_snapshot_of_prompt_configuration():

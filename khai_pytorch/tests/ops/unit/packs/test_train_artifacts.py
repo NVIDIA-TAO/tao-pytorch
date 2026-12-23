@@ -9,9 +9,9 @@ from types import SimpleNamespace
 
 from support import mgd_fixture_pack
 
-from khai.core.cv.schema.components import TrainResult
-from khai.op.jobs import bind
+from khai_pytorch.contracts import TrainResult
 from khai_pytorch.ops.operations import TrainOp, Trained
+from khai_pytorch.ops.runtime import bind
 
 
 class Objects:

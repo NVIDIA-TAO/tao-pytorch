@@ -1,0 +1,49 @@
+# Vision encoder evaluated by retrieval: the task contract (schema: khai.core.cv.schema.tasks.TaskProfile). Scoring: khai.op/tasks/embedding/retrieval/
+id: embedding.retrieval.v1
+category: embedding
+title: Vision encoder evaluated by retrieval
+description: Embed images so that images of the same identity are nearest neighbours.
+annotation:
+  data_format: retrieval.identities
+  description: 'One row per image with a stable sample_id, an identity label (relevance = same identity) and an optional role:
+    query, gallery or both (default). Self matches are excluded.'
+  prediction: '{"embedding": float vector (same dimension for every image)}'
+  row_schema:
+    type: object
+    required: [sample_id, file_name, identity]
+    properties:
+      sample_id: {type: string, minLength: 1}
+      file_name: {type: string}
+      identity: {type: [string, integer]}
+      role: {enum: [query, gallery, both]}
+metrics:
+- id: retrieval_map
+  description: Mean over queries of average precision of the cosine ranking.
+  direction: maximize
+  unit: fraction
+  aggregation: mean over evaluable queries
+  bounds: [0, 1]
+- id: recall_at_1
+  description: Queries whose nearest gallery item is relevant.
+  direction: maximize
+  unit: fraction
+  aggregation: mean over evaluable queries
+  bounds: [0, 1]
+- id: recall_at_5
+  description: Queries with a relevant item in the top 5.
+  direction: maximize
+  unit: fraction
+  aggregation: mean over evaluable queries
+  bounds: [0, 1]
+protocol: khai-retrieval-cosine-map.v2  # v2: PAS rows of several source datasets rank only their own dataset's gallery
+protocol_params: {default_role: both, gallery_roles: [gallery, both], recall_depth: 5}
+options_schema:
+  type: object
+  additionalProperties: false
+  properties:
+    trace_depth:
+      type: integer
+      minimum: 0
+      default: 0
+      description: 'Per evaluable query, also report top_ids (the nearest gallery items) and gt_ids (the relevant items), both
+        in ranking order and at most this many each. 0: report neither; the measurement is unchanged.'

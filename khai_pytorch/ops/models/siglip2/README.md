@@ -6,7 +6,7 @@ with its own metadata-aware configuration. Base SigLIP2 never imports the PAS pa
 
 `scripts.mining.SigLIP2MiningEncoder` provides batched image/text embeddings to the local
 [hybrid mining strategies](../../../../docs/mining.md), using the shared checkpoint
-loader, configuration and worker inference components. `scripts.enhance` dispatches native mining to KNN or hybrid from the resolved job.
+loader, configuration and worker inference components. `scripts.embed` holds the pack's embedder: `embed` for neighbour mining and `score` for hybrid mining; the selection is the data stack's.
 Prompt config comes from core; retrieval-only hybrid mining skips prompt scoring.
 
 ## Structure and configuration
@@ -102,7 +102,7 @@ khai-op selfcheck --model siglip2-pas --config config.json
 khai-op embed --model siglip2-pas --checkpoint model.safetensors   --data inputs.jsonl --images images/ --output embeddings/ --config config.json
 ```
 
-`khai-op train`, `evaluate`, `analyze` and `mine` retain the shared component,
+`khai-op train`, `evaluate`, `embed` and `score` retain the shared component,
 resolved-value and artifact contracts. Training receives only the supplied job
 rows. Image-retrieval evaluation still uses `embedding.retrieval.v1` and
 `retrieval.identities`: `sample_id`, `file_name`, `identity`, and optional
@@ -189,7 +189,6 @@ artifacts before combining them with this space.
 ```bash
 khai-op export --model siglip2-pas --checkpoint training/model.pth --output export/ --config config.json   # the export flow
 python -m khai_pytorch.ops.models.siglip2.scripts.experiment export   --config experiment.yaml --checkpoint training/model.pth --output export/
-python -m khai_pytorch.ops.models.siglip2.scripts.experiment gen_trt_engine --config experiment.yaml
 ```
 
 Export is an operation (`khai-op run` with operation `export`) through the shared
@@ -201,9 +200,9 @@ and `export.json` (`khai.export.v1`). Configure fixed image dimensions, the imag
 combined or separate encoders, and static or dynamic batch size. CPU export is
 selected before loading weights. Graphs include normalized features; combined
 export also returns learned calibration. Processor assets and effective config
-are retained beside the checked graphs. TensorRT generation requires an installed
-TensorRT 10 `trtexec`, an ONNX file and explicit `gen_trt_engine.trt_engine` output;
-it does not install tools. Failed builds remove partial engine output.
+are retained beside the checked graphs. Export stops there: TensorRT engines are
+built from the graphs and `export.json` by the deploy stack (`compile.tensorrt`),
+whose parameters hold the batch range, workspace and precision rules.
 
 Not implemented: WebDataset, FSDP, NaFlex ONNX export, TensorRT inference, and
 multi-device standalone evaluation/inference. PA-loss fields remain null until a

@@ -13,9 +13,7 @@ operations:
 - predict
 - evaluate
 - train
-- analyze
 - embed
-- mine
 - infer
 entry: pack:SegFormerPack
 requirements:
@@ -27,6 +25,7 @@ requirements:
   - PIL
   - numpy
 supports_epochs: true
+epochs_path: train.epochs
 license: Apache-2.0 (NVIDIA TAO PyTorch); see LICENSE
 family: segformer
 variants:
