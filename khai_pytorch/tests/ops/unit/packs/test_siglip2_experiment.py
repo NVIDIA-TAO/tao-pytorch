@@ -384,8 +384,9 @@ def test_distributed_loss_gradients_match_single_process(tmp_path):
     """Real uneven DDP batches agree with independent full-batch/weighted-local derivatives."""
     result_path = tmp_path / 'gradient-cases.json'
     script = Path(__file__).resolve().parents[2] / 'siglip2_distributed.py'
-    result = subprocess.run([sys.executable, '-m', 'torch.distributed.run', '--standalone', '--nproc_per_node=2',
-                             str(script), str(result_path)], capture_output=True, text=True, timeout=120, check=False)
+    result = subprocess.run([sys.executable, '-m', 'torch.distributed.run', '--standalone',
+                             '--local-addr', '127.0.0.1', '--nproc_per_node=2', str(script), str(result_path)],
+                            capture_output=True, text=True, timeout=120, check=False)
     assert result.returncode == 0, result.stdout + result.stderr
     assert len(json.loads(result_path.read_text())) == 8
 
