@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Declare this repository's model configurations for every suite.
 
-khai reads only its built-in model configuration (siglip2-pas); the configurations under
-``khai_pytorch/config/models`` are not published until they move to khai, so the suites declare
-them for the whole session. A subprocess a test starts declares them itself.
+khai has only the configuration of siglip2-pas itself. The model stack's plug-in brings the ones under
+``khai_pytorch/config/models`` to the image; the suites declare them for the whole session, because the
+configuration suites run without that plug-in. A subprocess that a test starts gets them from the plug-in.
 """
 
 import contextlib

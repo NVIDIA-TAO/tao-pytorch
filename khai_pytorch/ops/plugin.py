@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """The model stack's plug-in: predict/evaluate/train/infer/export flows, the method-backed components (distill,
 quantize, measure, and generate: the synthetic method, ``zimage_t2i_v2``, which needs torch for its person detector),
-the pack script commands and the built-in packs under ``_model/models``."""
+the pack script commands and the built-in packs under ``models``, with the configurations of those that khai does
+not have itself (``CONFIG``). ``khai-op describe`` tells a host about every one of them."""
 
 from functools import partial
 from pathlib import Path
@@ -13,6 +14,8 @@ from khai.core.cv.vocab import ComponentId, ComponentKind, Module, Operation
 from khai.op.components.base import method_components
 from khai.op.jobs import bind
 from khai.op.plugins import Registries, StackPlugin
+
+from khai_pytorch.config import CONFIG
 
 _ROOT = Path(__file__).resolve().parent
 
@@ -65,6 +68,7 @@ PLUGIN = StackPlugin(
                           Operation.GENERATE}),
     packs_root=_ROOT / "models",
     packs_package="khai_pytorch.ops.models",
+    config=CONFIG,
     register=_register,
     shared_sources=(
         _ROOT / "pack.py", _ROOT / "checkpoints.py", _ROOT / "components", _ROOT / "lightning",

@@ -75,11 +75,13 @@ khai-op selfcheck (--pack DIR | --model ID) [--config cfg.json]                 
 ## Add a model
 
 1. Copy the template: `cp -r khai_pytorch/ops/models/_template khai_pytorch/ops/models/my_model` (folder names use underscores, manifest ids hyphens).
-2. For a built-in pack, add `catalog.yaml`, typed configuration sections, `default_config.ExperimentConfig`, and `experiment.yaml` in tao-khai's `khai/core/cv/config/models/my_model/`: khai reads only its built-in configurations, so a model configured in `khai_pytorch/config/models/` is not listed by khai's catalog or the worker. Delete the template's `manifest.json`. External packs keep their complete `manifest.json`. Add `embed` only when `DataEnhancer.embed_one` is implemented.
+2. Describe it in `khai_pytorch/config/models/my_model/`: `catalog.yaml`, typed configuration sections, `default_config.ExperimentConfig`, and `experiment.yaml` ([model configuration](model-configuration.md)). The stack's plug-in brings every folder there to the image, so `khai-op list` and `khai-op describe` name the model. Delete the template's `manifest.json`: only a pack outside this repository keeps its complete `manifest.json`. Add `embed` only when `DataEnhancer.embed_one` is implemented.
 3. Fill in every `TODO` of the layout and the README. For referring segmentation, a prediction is `{"mask": bool array (H, W) or None, "no_target": bool}`. Do not compute metrics in the model.
 4. Check the environment: `khai-op list`, `khai-op selfcheck --pack khai_pytorch/ops/models/my_model`.
-5. Bind it: a binding (the host's binding catalog in khai.harness, `khai.harness.cv.registries.bindings.BindingCatalog`, built by the composition root) names `id`, `model`, optionally `pack` (a directory; default the built-in pack), `config`, `options`, `timeout_seconds`, `operations`, `requirements`. No host code is needed. A binding's identity covers the pack's source files, its configuration, its manifest and the installed khai.op sources, so editing any of them invalidates it.
-6. Test it on a tiny dataset (see `tests/unit/packs/test_contract.py`) and add the model's own tests under `tests/unit/packs/` (for example `test_mask_grounding_dino.py`).
+5. Test it on a tiny dataset (see `tests/ops/unit/packs/test_contract.py`) and add the model's own tests under `tests/ops/unit/packs/` (for example `test_mask_grounding_dino.py`).
+6. Bring it to a KHAI site: build the image again, then name the image and the model in the site file of the gateway. No host code is needed. Before that, two commands tell what KHAI can do with the model: `khai-op describe > models.json` in the image, and `khai workflow check --model my-model --description models.json` on the host. All steps are in tao-khai's `docs/harness/add-a-model.md`.
+
+A result belongs to the exact model that made it: the identity of a binding covers the pack's source files, its configuration, its manifest and the installed khai.op sources, so editing any of them invalidates it.
 
 ## Add a task
 

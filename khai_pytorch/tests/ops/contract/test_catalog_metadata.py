@@ -22,7 +22,8 @@ from khai_pytorch.ops.plugin import PLUGIN as MODEL_PLUGIN
 @pytest.fixture
 def declared_models(tmp_path, monkeypatch):
     """Isolate the declarations: only the fixture's ``contract_models`` package is declared (khai's
-    built-in models and the session's pytorch declaration are set aside for the test).
+    built-in models, those that the stack's plug-in brings and the session's declaration of them are set
+    aside for the test).
 
     Yields the package folder plus siglip2's real catalog entry, captured before isolation.
     """
@@ -31,6 +32,7 @@ def declared_models(tmp_path, monkeypatch):
     package.mkdir()
     (package / "__init__.py").write_text("")
     monkeypatch.setattr(spec, "BUILT_IN", ConfigSpec(name="khai"))  # declares no models
+    monkeypatch.setattr(spec, "_SOURCES", [])
     monkeypatch.setattr(spec, "_EXTRA", ())
     monkeypatch.syspath_prepend(str(tmp_path))
     importlib.invalidate_caches()

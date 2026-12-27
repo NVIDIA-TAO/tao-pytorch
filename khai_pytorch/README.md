@@ -4,10 +4,11 @@ The PyTorch part of the KHAI model gear: its ops (the `model` stack plug-in of t
 container — packs, trainers, objectives, methods and the built-in model packs). The model gear's
 step builders and ladder/NAS decisions for the host's workflow runner are khai's own,
 `khai.harness.cv.runner.gears.model_gear` in tao-khai. The model
-configurations that have not moved to khai yet (dinov3, segformer, oneformer,
-mask-grounding-dino, siglip2) and their catalog entries live in `config/`; they are not published,
-so khai's catalog and the worker do not list them, and only this repository's suites declare them
-(`tests/conftest.py`). siglip2-pas, the one model khai supports, is khai's built-in configuration
+configurations that khai does not have itself (dinov3, foundationpose, segformer, oneformer,
+mask-grounding-dino, siglip2) and their catalog entries live in `config/`. The image brings them:
+`ops/plugin.py` names them, `khai-op describe` lists every model of the image with its whole
+manifest, and a khai host can use a model once its site file names this image for it.
+siglip2-pas is khai's built-in configuration
 (`khai/core/cv/config/models/siglip2_pas/` in tao-khai); its pack stays in `ops/models/siglip2_pas/`.
 
 - `ops/` runs in the PyTorch container: it may import `khai.core.cv`, `khai.op`, its `config` and —
@@ -19,7 +20,7 @@ import lines are pinned by `tests/test_no_cross_gear_imports.py`.
 
 ```text
 khai_pytorch/
-├── config/              not-yet-moved model configurations + catalog entries (not published)
+├── config/              the image's own model configurations + catalog entries
 ├── ops/                 plugin.py + packs/methods/models (khai.stacks "model")
 ├── skills/khai-model-gear/   SKILL.md + references/ops.yaml
 ├── skills/khai-foundationpose-finetune/   RGB-D fine-tuning recipe and native training job

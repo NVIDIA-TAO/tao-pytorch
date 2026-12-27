@@ -4,8 +4,8 @@
 
 Own the PyTorch part of the CV model gear's ops: the `khai.stacks` ops plug-in `khai_pytorch.ops` (the model stack's
 packs, trainers, objectives, methods and built-in models) and `khai_pytorch.config` (the model
-configurations and catalog entries that have not moved to khai yet; not published — khai reads only
-its built-in siglip2-pas, and this repository's suites declare the rest). The model gear's steps and
+configurations and catalog entries that khai does not have itself: it has only siglip2-pas. The plug-in
+brings them to the image, and a host asks the image: `khai-op describe`). The model gear's steps and
 decisions are khai's (tao-khai `khai/harness/cv/runner/gears/model_gear/`); change them there. This folder
 is both the project root (the `khai-pytorch` distribution) and the import package `khai_pytorch`;
 TAO's code (`nvidia_tao_pytorch/`, its tests, docker, docs and root files) is untouched and nothing
@@ -16,7 +16,7 @@ framework in `khai.harness.cv`; the operation runtime in `khai.op`.
 
 | path | what |
 |---|---|
-| `config/` | the five model configurations not yet moved to khai (siglip2-pas moved), `config/common/` building blocks and `catalog.yaml` entries; not published (`tests/conftest.py` declares them) |
+| `config/` | the model configurations that khai does not have itself (it has siglip2-pas), `config/common/` building blocks and `catalog.yaml` entries; `ops/plugin.py` brings them to the image, `tests/conftest.py` declares them for the suites |
 | `ops/` | the `khai.stacks` "model" plug-in: packs, trainers, methods, runs in the PyTorch container |
 | `skills/khai-model-gear/` | the gear's SKILL.md and `references/ops.yaml`, shipped as package data |
 | `tests/` | `config/`, `gear/` (ops.yaml against khai's model gear builders), `ops/`, `integration/` suites and the cross-gear import check |
@@ -27,7 +27,7 @@ framework in `khai.harness.cv`; the operation runtime in `khai.op`.
 
 | package | runs where | may import | must not import | installed by | found through |
 |---|---|---|---|---|---|
-| `khai_pytorch.config` | everywhere | `khai.core.cv`, plain libraries | `ops`, `khai.op`, `khai.harness`, other gears, torch, numpy | `khai-pytorch` | not published; the suites install `CONFIG` |
+| `khai_pytorch.config` | everywhere | `khai.core.cv`, plain libraries | `ops`, `khai.op`, `khai.harness`, other gears, torch, numpy | `khai-pytorch` | the plug-in's `config`; the suites install `CONFIG` |
 | `khai_pytorch.ops` | the PyTorch container | `config`, `khai.core.cv`, `khai.op`, the pinned `khai_data_services.ops` lines | `khai.harness` (the gear rules), `khai_deploy` | `khai-pytorch[ops]` | `khai.stacks` "model" |
 
 - An op decides nothing from its own defaults: every decision value arrives in the Job.

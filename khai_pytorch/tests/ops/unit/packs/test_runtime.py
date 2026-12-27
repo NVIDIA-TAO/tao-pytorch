@@ -15,7 +15,8 @@ from unittest import mock
 import torch
 from safetensors.torch import save_file
 
-from khai.core.cv.container import CheckResult, Exit
+from khai.core.cv.container import MANIFESTS, CheckResult, Describe, Exit
+from khai.core.cv.schema import PackManifest
 from khai.core.cv.schema.packs import INFERENCE_SCRIPT
 from khai.core.cv.vocab import Operation, analyzer_component
 from khai.core.errors import ValidationError
@@ -126,11 +127,28 @@ class JobValueTests(unittest.TestCase):
 
 
 class ImageCheckTests(unittest.TestCase):
+    """The programs of the image as it starts them: the suites' declaration of the models does not reach them, so
+    what they know comes from the installed plug-in."""
+
+    @staticmethod
+    def khai_op(verb):
+        return subprocess.run([sys.executable, "-m", "khai.op.cli", verb], capture_output=True, text=True)
+
+    def test_describe_tells_a_host_about_every_model_of_the_image(self):
+        completed = self.khai_op("describe")
+        self.assertEqual(completed.returncode, Exit.SUCCEEDED, completed.stderr)
+        capabilities = Describe.parse(json.loads(completed.stdout)).capabilities
+        self.assertEqual(capabilities["models"], ["dinov3", "foundationpose", "mask-grounding-dino", "oneformer",
+                                                  "segformer", "siglip2", "siglip2-pas"])
+        self.assertEqual(sorted(capabilities[MANIFESTS]), capabilities["models"])
+        for model, manifest in capabilities[MANIFESTS].items():
+            with self.subTest(model=model):
+                self.assertEqual(PackManifest.check(manifest, "manifest")["id"], model)
+
     def test_check_reports_the_runtime_the_gpu_and_every_model(self):
         """``khai-op check``: a JSON array of CheckResult (WorkerService adds them to the PreflightReport), each failed
         check with remediation; exit 0 ready, 40 not ready."""
-        declared = Path(__file__).resolve().parents[2] / "declared.py"
-        completed = subprocess.run([sys.executable, declared, "khai.op.cli", "check"], capture_output=True, text=True)
+        completed = self.khai_op("check")
         checks = [CheckResult.parse(check) for check in json.loads(completed.stdout)]
         names = [check.name for check in checks]
         self.assertEqual(names[:2], ["runtime", "device.cuda"])
