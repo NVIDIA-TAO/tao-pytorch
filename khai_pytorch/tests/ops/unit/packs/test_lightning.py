@@ -5,6 +5,7 @@ pack on CPU (and on a GPU when one is present)."""
 import json
 import multiprocessing
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -16,7 +17,7 @@ from khai_pytorch.ops.pack import ModelPack
 from khai_pytorch.ops.components.trainer import Trainer
 from khai_pytorch.ops.components.trainer import TrainingJob
 from khai_pytorch.ops.lightning import loggers
-from khai_pytorch.ops.lightning.launch import RelayProgress, read_relay
+from khai_pytorch.ops.lightning.launch import RelayProgress, command, read_relay
 from khai_pytorch.ops.lightning.training import FileCheckpointIO
 from khai.op.progress import Cancelled, Pace, Progress, Update, active
 
@@ -244,3 +245,11 @@ def test_mixed_precision_training_on_the_gpu_the_model_was_loaded_on(tmp_path, p
     assert all(torch.isfinite(tensor).all() for tensor in state.values())
     assert next(pack.model.parameters()).device == torch.device("cuda:0")
     assert len(json.loads((tmp_path / precision / "training.json").read_text())) == 2
+
+
+def test_the_ranks_meet_at_a_local_address(tmp_path):
+    """A container without a network cannot resolve its own host name, which torchrun would take."""
+    pack = SimpleNamespace(pack_dir=tmp_path, checkpoint=tmp_path / "model.pth")
+    line = command(pack, tmp_path, 2)
+    assert line[line.index("--local-addr") + 1] == "127.0.0.1"
+    assert line.index("--local-addr") < line.index("-m", 3)   # an option of torchrun, not of the ranks
