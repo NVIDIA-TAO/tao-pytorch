@@ -6,7 +6,7 @@ Own the PyTorch part of the CV model gear's ops: the `khai.stacks` ops plug-in `
 packs, trainers, objectives, methods and built-in models) and `khai_pytorch.config` (the model
 configurations and catalog entries that khai does not have itself: it has only siglip2-pas. The plug-in
 brings them to the image, and a host asks the image: `khai-op describe`). The model gear's steps and
-decisions are khai's (tao-khai `khai/harness/cv/runner/gears/model_gear/`); change them there. This folder
+decisions are khai's (tao-khai `khai/skills/model-*/`, `khai/harness/cv/model/`); change them there. This folder
 is both the project root (the `khai-pytorch` distribution) and the import package `khai_pytorch`;
 TAO's code (`nvidia_tao_pytorch/`, its tests, docker, docs and root files) is untouched and nothing
 here imports `nvidia_tao_*`. Shared contracts live in tao-core's `khai.core.cv`; the runner
@@ -19,7 +19,7 @@ framework in `khai.harness.cv`; the operation runtime in `khai.op`.
 | `config/` | the model configurations that khai does not have itself (it has siglip2-pas), `config/common/` building blocks and `catalog.yaml` entries; `ops/plugin.py` brings them to the image, `tests/conftest.py` declares them for the suites |
 | `ops/` | the `khai.stacks` "model" plug-in: packs, trainers, methods, runs in the PyTorch container |
 | `skills/khai-model-gear/` | the gear's SKILL.md and `references/ops.yaml`, shipped as package data |
-| `tests/` | `config/`, `gear/` (ops.yaml against khai's model gear builders), `ops/`, `integration/` suites and the cross-gear import check |
+| `tests/` | `config/`, `gear/` (ops.yaml against khai's step cards), `ops/`, `integration/` suites and the cross-gear import check |
 | `docker/` | the model+data container image (PyTorch base) |
 | `docs/` | PACKS.md, training.md, model-configuration.md, siglip2-config.md |
 

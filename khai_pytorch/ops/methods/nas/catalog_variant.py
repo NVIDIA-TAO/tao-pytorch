@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Search method catalog: load a pretrained catalog model or a smaller member of the teacher's family as a candidate.
 
-Skeleton: registered, not implemented yet. The NAS controller (khai.harness:
-``khai.harness.cv.runner.decisions.model_gear.nas``) names the candidates; this method materializes one.
+Skeleton: registered, not implemented yet. A step on the host names the candidates (khai has none for it now);
+this method materializes one.
 """
 from collections.abc import Mapping
 from typing import Any

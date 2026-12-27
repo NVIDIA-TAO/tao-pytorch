@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 """The ops package never imports the harness, where the model gear's rules now live
-(``khai.harness.cv.runner.gears.model_gear``; the old ``khai_pytorch.gear`` stays forbidden).
+(``khai.harness.cv.model``; the old ``khai_pytorch.gear`` stays forbidden).
 lint-imports cannot name ``khai.harness`` — a subpackage of the external ``khai`` distribution — so
 this AST check covers that boundary."""
 import ast

@@ -22,7 +22,7 @@ Sources: khai-cv `120c0ee`, khai-harness `9be804b`, khai-core `e01007e`.
 
 The distribution is `khai-pytorch`. It is found through the `khai.stacks` entry point (op side). The
 model gear's steps and decisions, once `khai_pytorch.gear`, moved back to khai
-(`khai.harness.cv.runner.gears.model_gear`), so the host needs no install of this repository. The
+(`khai/skills/model-*/`, `khai.harness.cv.model`), so the host needs no install of this repository. The
 configuration of siglip2-pas moved to khai too. The other model configurations stay here, and the image
 brings them: a khai host asks it which models it has (`khai-op describe`).
 
