@@ -13,6 +13,8 @@ from packaging.utils import canonicalize_name
 
 @pytest.mark.parametrize("extra, model_id", [
     ("vision", "dinov3"),
+    ("vision", "fast-foundation-stereo"),
+    ("vision", "foundation-stereo"),
     ("vision", "foundationpose"),
     ("mgd", "mask-grounding-dino"),
     ("vision", "oneformer"),

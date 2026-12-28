@@ -1,0 +1,57 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# Specific model recipe, applied over the Python defaults. Caller overrides take precedence.
+device: cuda
+seed: 0
+task_options: {}
+gap_options: {}
+mean:
+- 0.485
+- 0.456
+- 0.406
+std:
+- 0.229
+- 0.224
+- 0.225
+checkpoint_loading: strict
+model:
+  encoder: vitl
+  stereo_backbone:
+    depth_anything_v2_pretrained_path: ''
+    edgenext_pretrained_path: ''
+    use_bn: false
+    use_clstoken: false
+  hidden_dims:
+  - 128
+  - 128
+  - 128
+  n_gru_layers: 3
+  corr_radius: 4
+  corr_levels: 2
+  n_downsample: 2
+  cv_group: 8
+  volume_dim: 32
+  concat_channel: 24
+  max_disparity: 416
+  train_iters: 22
+  valid_iters: 22
+  low_memory: 0
+  mixed_precision: false
+  gwc_feature_normalize: true
+inference:
+  iters: null
+export:
+  results_dir: null
+  gpu_id: 0
+  checkpoint: null
+  onnx_file: null
+  on_cpu: false
+  input_channel: 3
+  input_width: 736
+  input_height: 480
+  opset_version: 17
+  batch_size: -1
+  verbose: false
+  export_format: onnx
+  image_input: float32
+  iters: null
