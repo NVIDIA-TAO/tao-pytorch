@@ -1,0 +1,26 @@
+FoundationStereo and Fast FoundationStereo integration for KHAI CV
+
+Adapted from NVIDIA TAO PyTorch, Apache License 2.0.
+Copyright (c) 2026, NVIDIA CORPORATION. All rights reserved.
+Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+
+Reference source revision: b84e4bf (tao-pytorch khai branch)
+  nvidia_tao_pytorch/cv/depth_net/model/stereo_depth/foundation_stereo/
+  nvidia_tao_pytorch/cv/depth_net/model/stereo_depth/fast_foundation_stereo/
+  nvidia_tao_pytorch/cv/depth_net/model/stereo_depth/loss.py
+  nvidia_tao_pytorch/cv/depth_net/model/mono_depth/depth_anything_v2/
+  nvidia_tao_pytorch/cv/backbone_v2/edgenext.py, edgenext_utils.py, nn/norm.py
+  nvidia_tao_pytorch/cv/depth_net/dataloader/ (stereo image reading and normalization)
+  nvidia_tao_pytorch/cv/depth_net/scripts/export.py (stereo ONNX export)
+
+Changes: the networks read a plain settings mapping instead of an OmegaConf configuration; the Depth Anything V2
+and EdgeNeXt backbones move to the shared backbones folder (EdgeNeXt keeps only the stem, stages, norm and head,
+without the TAO backbone registry or base class); a Lightning checkpoint given as Depth Anything V2 weights is now
+loaded into the network (TAO built and discarded a separate module); the released FFS checkpoint is read without the
+research sources or OmegaConf installed; the Lightning, Hydra, status-logging and fairscale orchestration is
+replaced by the shared KHAI inference, evaluation and export components; ground-truth reading and scoring use the
+shared depth.stereo.v1 task. Training, augmentation and the TAO dataset converters are not carried over.
+
+The Depth Anything V2 code follows Meta's DINOv2 (Apache License 2.0) and Depth Anything V2 (Apache License 2.0
+for the small model; the base, large and giant weights have their own non-commercial terms). The Apache License is
+reproduced in LICENSE. Model weights remain subject to their respective upstream licenses.

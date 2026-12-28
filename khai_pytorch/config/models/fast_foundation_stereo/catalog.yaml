@@ -1,0 +1,33 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# Model-selection metadata. Runtime defaults and schemas live in khai_pytorch/config/models/fast_foundation_stereo/.
+contract_version: 1
+id: fast-foundation-stereo
+title: Fast FoundationStereo (TAO port)
+description: Distilled FoundationStereo for real-time stereo depth, with an EdgeNeXt feature encoder, a smaller cost
+  volume and a single GRU level; reads the released research checkpoints.
+tasks:
+- depth.stereo.v1
+data_format: stereo.disparity
+roles:
+- model
+operations:
+- predict
+- evaluate
+- analyze
+- infer
+- export
+entry: pack:FastFoundationStereoPack
+requirements:
+  device: cuda
+  modules:
+  - torch
+  - timm
+  - PIL
+  - numpy
+supports_epochs: false
+license: Apache-2.0 (NVIDIA TAO PyTorch); see LICENSE
+family: foundation-stereo
+variants: []
+parameter_count: null
+catalog: []

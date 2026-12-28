@@ -1,0 +1,34 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# Model-selection metadata. Runtime defaults and schemas live in khai_pytorch/config/models/foundation_stereo/.
+contract_version: 1
+id: foundation-stereo
+title: FoundationStereo (TAO port)
+description: Stereo depth estimation that predicts per-pixel disparity from a rectified left/right image pair with a
+  ViT and EdgeNeXt feature encoder, a correlation cost volume and a GRU refinement; ported from NVIDIA TAO PyTorch
+  without TAO or Lightning.
+tasks:
+- depth.stereo.v1
+data_format: stereo.disparity
+roles:
+- model
+operations:
+- predict
+- evaluate
+- analyze
+- infer
+- export
+entry: pack:FoundationStereoPack
+requirements:
+  device: cuda
+  modules:
+  - torch
+  - timm
+  - PIL
+  - numpy
+supports_epochs: false
+license: Apache-2.0 (NVIDIA TAO PyTorch); see LICENSE
+family: foundation-stereo
+variants: []
+parameter_count: null
+catalog: []

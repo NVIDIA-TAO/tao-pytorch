@@ -12,6 +12,8 @@ from khai_pytorch.config import CONFIG
 
 MODELS = {
     "dinov3": "dinov3",
+    "fast_foundation_stereo": "fast-foundation-stereo",
+    "foundation_stereo": "foundation-stereo",
     "foundationpose": "foundationpose",
     "mask_grounding_dino": "mask-grounding-dino",
     "oneformer": "oneformer",
