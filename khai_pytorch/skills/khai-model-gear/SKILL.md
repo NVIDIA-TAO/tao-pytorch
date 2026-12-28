@@ -14,7 +14,7 @@ made of such steps:
 |---|---|
 | What the gear does, and its ready workflow file | `khai/skills/model-gear/` |
 | Each step: its card (`skill.yaml`) and its text (`SKILL.md`) | `khai/skills/model-*/` |
-| The rules that decide in the host (the next precision, the calibration data, whether a copy is good enough) | `khai/harness/cv/model/` |
+| The rules that decide in the host (the next precision, the calibration data, whether a copy is good enough) | `khai/skills/model-ladder/scripts/`, `khai/skills/model-gear/gear.py` |
 | When a plan runs this gear | `khai/skills/next-gear/` |
 
 Change a rule or the order of the steps there, not here. The steps `model-compile` and `model-measure` start ops of
