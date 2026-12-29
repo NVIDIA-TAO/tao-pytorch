@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""INT8 Q/DQ nodes in an ONNX graph with ModelOpt, calibrated on samples of its input tensors.
+"""INT8 or FP8 Q/DQ nodes in an ONNX graph with ModelOpt, calibrated on samples of its input tensors.
 
 ModelOpt 0.41 does several things without saying so, which this module does itself or checks:
 
@@ -10,9 +10,12 @@ ModelOpt 0.41 does several things without saying so, which this module does itse
   the GPU asked for would not be used;
 * node names are regular expressions that match a prefix: it gets exact names;
 * it writes over the file it reads, which may be a link to the user's own: it gets a copy;
-* it opens TensorRT to look for plugin nodes, which fails without a GPU: ``quantize_int8`` refuses those itself;
-* it leaves out nodes it was asked to quantize (convolutions TensorRT has no INT8 kernel for): ``quantize_int8`` fails
-  when ``include`` gives the name of one, and logs those a pattern matches;
+* it opens TensorRT to look for plugin nodes, which fails without a GPU: ``quantize`` refuses those itself;
+* it leaves out nodes it was asked to quantize (convolutions TensorRT has no 8-bit kernel for, transposed ones in FP8):
+  ``quantize`` fails when a node was asked for by its name, and logs those a pattern matches;
+* its FP8 scales are the INT8 ones times 448/127, so that a calibrated peak lands at 36 of FP8's 448; its PyTorch
+  quantizers use peak / 448. ``_fp8_scales`` sets that too: an export and a checkpoint are quantized the same way, and the
+  ranges reported are the calibrated ones (the accuracy of Fast-FoundationStereo did not tell the two apart);
 * its FP16 cast takes minutes: it always writes FP32 here, and ``onnx_graphs.cast_fp16`` casts.
 """
 import logging
@@ -21,21 +24,24 @@ import re
 import shutil
 import sys
 import tempfile
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from khai.core.cv.loading import load
-from khai.core.cv.vocab import CalibrationAlgorithm, Device, ErrorCode
+from khai.core.cv.vocab import CalibrationAlgorithm, Device, ErrorCode, QuantizedPrecision
 from khai.core.errors import CapabilityError, KhaiError, ValidationError
 
 from khai_pytorch.ops import onnx_graphs
+from khai_pytorch.ops.layer_precisions import LayerPrecisions
 
 LOGGER = logging.getLogger(__name__)
 ALGORITHMS = (CalibrationAlgorithm.MAX, CalibrationAlgorithm.ENTROPY)   # ModelOpt takes any other for max
-WEIGHTED = ("Conv", "ConvTranspose", "Gemm", "MatMul")   # what an ``include`` pattern quantizes among its matches
+WEIGHTED = ("Conv", "ConvTranspose", "Gemm", "MatMul")   # what a pattern of ``layers`` quantizes among its matches
+TAKES = {QuantizedPrecision.INT8: "one with fewer than 16 channels only when TensorRT has an INT8 kernel for it",
+         QuantizedPrecision.FP8: "only one with 16 or more input and output channels, not a transposed one"}
 CUDA_PROVIDER = "CUDAExecutionProvider"
 CUDNN = "libcudnn"
 MAPPED_LIBRARIES = Path("/proc/self/maps")
@@ -81,76 +87,70 @@ class SampleReader:
 
 
 @dataclass(frozen=True)
-class Int8Options:
-    """How to quantize a graph: the ``algorithm``, the node patterns quantized and kept, the calibration ``device``."""
+class Options:
+    """How to quantize a graph: the ``precisions`` of its nodes, the calibration ``algorithm`` and ``device``."""
 
+    precisions: LayerPrecisions
     algorithm: str
     device: str
-    include: Sequence[str] = field(default_factory=tuple)
-    exclude: Sequence[str] = field(default_factory=tuple)
 
 
-def quantize_int8(source: Path, target: Path, samples: Sequence[Mapping[str, Path]], options: Int8Options) -> Any:
-    """Write ``source`` with INT8 Q/DQ nodes to ``target`` (the other layers in FP32) and return the model.
+def asked(model: Any, precisions: LayerPrecisions) -> list[str]:
+    """The nodes of ``model`` that ``layers`` gives the quantized precision, of the types ModelOpt quantizes."""
+    return [node.name for node in model.graph.node
+            if node.op_type in WEIGHTED and precisions.of_node(node.name) == precisions.lowest]
 
-    ``invalid_arguments`` when ``include`` leaves nothing ModelOpt quantizes; ``not_available`` when the calibration
-    would not run on ``options.device``.
+
+def quantize(source: Path, target: Path, samples: Sequence[Mapping[str, Path]], options: Options) -> Any:
+    """Write ``source`` with INT8 or FP8 Q/DQ nodes to ``target`` (the other layers in FP32) and return the model.
+
+    ``invalid_arguments`` when nothing ModelOpt quantizes is left; ``not_available`` when the calibration would not run
+    on ``options.device``.
     """
-    onnx = load("onnx")
+    onnx, precisions = load("onnx"), options.precisions
     model = onnx.load(str(source), load_external_data=False)
     plugins = onnx_graphs.plugin_nodes(model)
     if plugins:
         raise ValidationError(ErrorCode.INVALID_ARGUMENTS.value,
                               f"The graph has plugin nodes ONNX Runtime cannot calibrate ({', '.join(plugins)}): "
                               "quantize it before the plugins are put in")
-    included = _included(model, options)
-    excluded = [node.name for node in onnx_graphs.matching(model, options.exclude)]
+    included = asked(model, precisions) if precisions.selective else []
+    excluded = [] if included else [node.name for node in model.graph.node
+                                    if node.name and precisions.of_node(node.name) != precisions.lowest]
     external = {entry.value for tensor in model.graph.initializer for entry in tensor.external_data
                 if tensor.data_location == onnx.TensorProto.EXTERNAL and entry.key == "location"}
     reader = SampleReader(samples)
-    quantize = load("modelopt.onnx.quantization:quantize")
+    modelopt_quantize = load("modelopt.onnx.quantization:quantize")
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent) as folder, _patched_modelopt():
         copy = Path(folder) / source.name
         for name in (source.name, *external):
             (copy.parent / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source.parent / name, copy.parent / name)
-        quantize(str(copy), quantize_mode="int8", calibration_data=reader, calibration_method=str(options.algorithm),
-                 calibration_eps=providers(options.device), nodes_to_quantize=_exactly(included),
-                 nodes_to_exclude=_exactly(excluded), use_external_data_format=bool(external), output_path=str(target),
-                 high_precision_dtype="fp32", log_level="WARNING",
-                 # it leaves out matrix-vector products; an ``include`` pattern names them on purpose
-                 enable_gemv_detection_for_trt=not included)
+        modelopt_quantize(
+            str(copy), quantize_mode=precisions.lowest.value, calibration_data=reader,
+            calibration_method=str(options.algorithm), calibration_eps=providers(options.device),
+            nodes_to_quantize=_exactly(included), nodes_to_exclude=_exactly(excluded),
+            use_external_data_format=bool(external), output_path=str(target), high_precision_dtype="fp32",
+            log_level="WARNING",
+            # it leaves out matrix-vector products; ``layers`` names them on purpose
+            enable_gemv_detection_for_trt=not included)
     quantized = onnx.load(str(target))
-    done = {node["node"] for node in onnx_graphs.quantized_nodes(quantized, "graph")}
+    done = set(onnx_graphs.quantized_names(quantized))
     left = [name for name in included if name not in done]
-    named = [name for name in left if name in options.include]
+    named = [name for name in left if name in precisions.patterns]
     if named or not done:
-        what = f"{', '.join(named)} (named by include)" if named else f"any node of {source.name}"
+        what = ", ".join(named) or f"any node of {source.name}"
         raise ValidationError(ErrorCode.INVALID_ARGUMENTS.value,
-                              f"ModelOpt does not quantize {what}: it takes a convolution with constant weights, and one "
-                              "with fewer than 16 channels only when TensorRT has an INT8 kernel for it")
+                              f"ModelOpt does not quantize {what} to {precisions.lowest}: it takes a convolution with "
+                              f"constant weights, and {TAKES[precisions.lowest]}")
     if left:
-        LOGGER.warning("ModelOpt leaves %d nodes the include patterns match in floating point: %s", len(left),
+        LOGGER.warning("ModelOpt leaves %d nodes the layers patterns match in floating point: %s", len(left),
                        ", ".join(left))
     if reader.read != len(samples):
         raise KhaiError(ErrorCode.OP_FAILED.value,
                         f"The calibration read {reader.read} of the {len(samples)} samples")
     return quantized
-
-
-def _included(model: Any, options: Int8Options) -> list[str]:
-    """The nodes ``include`` names, without the excluded ones ([] without ``include``: ModelOpt chooses)."""
-    if not options.include:
-        return []
-    excluded = {node.name for node in onnx_graphs.matching(model, options.exclude)}
-    included = [node.name for node in onnx_graphs.matching(model, options.include)
-                if node.op_type in WEIGHTED and node.name not in excluded]
-    if not included:
-        raise ValidationError(ErrorCode.INVALID_ARGUMENTS.value,
-                              f"include leaves no node to quantize: it takes {', '.join(WEIGHTED)} nodes, without the "
-                              "excluded ones")
-    return included
 
 
 def _exactly(names: Sequence[str]) -> list[str]:
@@ -164,13 +164,36 @@ def _patched_modelopt() -> Iterator[None]:
     load("modelopt.onnx.quantization:quantize")
     module = sys.modules["modelopt.onnx.quantization.quantize"]   # the package names its function the same
     tensorrt = load("modelopt.onnx.trt_utils")
-    provider, available = module.CalibrationDataProvider, tensorrt.TRT_PYTHON_AVAILABLE
+    load("modelopt.onnx.quantization.fp8:int8_to_fp8")
+    fp8 = sys.modules["modelopt.onnx.quantization.fp8"]
+    provider, available, to_fp8 = module.CalibrationDataProvider, tensorrt.TRT_PYTHON_AVAILABLE, fp8.int8_to_fp8
     module.CalibrationDataProvider = lambda path, data, shapes=None: data
     tensorrt.TRT_PYTHON_AVAILABLE = False
+    fp8.int8_to_fp8 = lambda model: _fp8_scales(model, to_fp8)
     try:
         yield
     finally:
         module.CalibrationDataProvider, tensorrt.TRT_PYTHON_AVAILABLE = provider, available
+        fp8.int8_to_fp8 = to_fp8
+
+
+def _fp8_scales(model: Any, to_fp8: Callable[[Any], Any]) -> Any:
+    """``model`` (INT8) changed by ModelOpt's ``to_fp8``, with the scales that keep each tensor's calibrated peak."""
+    numpy_helper = load("onnx.numpy_helper")
+
+    def scales(graph: Any) -> dict[str, Any]:
+        """The scale tensors of the Q/DQ nodes by name, where ``graph`` keeps them."""
+        names = {node.input[1] for node in graph.node if node.op_type in onnx_graphs.QDQ}
+        constants = {node.output[0]: node.attribute[0].t for node in graph.node if node.op_type == onnx_graphs.CONSTANT}
+        constants.update({tensor.name: tensor for tensor in graph.initializer})
+        return {name: tensor for name, tensor in constants.items() if name in names}
+
+    int8 = {name: numpy_helper.to_array(tensor).copy() for name, tensor in scales(model.graph).items()}
+    model = to_fp8(model)
+    for name, tensor in scales(model.graph).items():
+        values = (int8[name] * onnx_graphs.INT8_PEAK / onnx_graphs.FP8_PEAK).astype(int8[name].dtype)
+        tensor.CopyFrom(numpy_helper.from_array(values, tensor.name))
+    return model
 
 
 # --- Device --------------------------------------------------------------------------------------------------------
@@ -216,4 +239,4 @@ def _expose_cudnn() -> None:
         os.environ[LIBRARY_PATH] = os.pathsep.join([*known, *folders])
 
 
-__all__ = ["ALGORITHMS", "Int8Options", "SampleReader", "providers", "quantize_int8"]
+__all__ = ["ALGORITHMS", "WEIGHTED", "Options", "SampleReader", "asked", "providers", "quantize"]

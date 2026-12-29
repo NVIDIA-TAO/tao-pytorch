@@ -2,15 +2,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """Quantized checkpoints: a quantized model's weights, its quantizer state and how it was quantized, in one file.
 
-A quantize method (``khai_pytorch.ops.methods.quantize``) changes the loaded model in place (ModelOpt fake quantization, or
-a cast to FP16) and saves it here; ``ModelPack.load`` reads the file back, so ``evaluate`` scores the quantized model
+A quantize method (``khai_pytorch.ops.methods.quantize``) changes the loaded model in place (ModelOpt fake quantization,
+or a cast to FP16) and saves it here; ``ModelPack.load`` reads the file back, so ``evaluate`` scores the quantized model
 and ``export`` writes its Q/DQ graphs with no step of their own.
 
 The file is an uncompressed zip, told apart from other checkpoints by its member names (a Job's inputs have no
 suffix):
 
 - ``khai-quantized.json``: ``format``, ``dtype`` and ``quantization`` (the ``components.Quantized`` fields: precision,
-  method, tool, excluded patterns, calibration ...), readable without torch;
+  method, tool, the precision of each layer, calibration ...), readable without torch;
 - ``model.pt``: ``torch.save`` of ``{"state_dict", "modelopt_state"}`` (``modelopt_state`` is None for FP16).
 
 Restoring needs the model's structure without its trained weights: ``ModelPack.build_architecture``. The quantizer
@@ -18,19 +18,25 @@ state is applied to it (ModelOpt), then every weight and quantizer buffer is loa
 """
 import io
 import json
+import sys
 import zipfile
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
-from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
 from khai.core.cv.loading import load, optional_module
+from khai.core.cv.vocab import Precision
+
+from khai_pytorch.ops.layer_precisions import LayerPrecisions
+from khai_pytorch.ops.onnx_graphs import FP8_PEAK
 
 FORMAT = "khai.quantized-checkpoint.v1"
 METADATA_MEMBER = "khai-quantized.json"
 WEIGHTS_MEMBER = "model.pt"
 FLOAT16, FLOAT32 = "float16", "float32"
+DTYPES = {Precision.FP16: FLOAT16, Precision.FP32: FLOAT32}
 
 
 @dataclass(frozen=True)
@@ -46,15 +52,16 @@ class QuantizedCheckpoint:
 
     def restore(self, model: Any) -> Any:
         """``model`` (the bare architecture, ``ModelPack.build_architecture``) with this checkpoint's quantizer
-        state, dtype and weights; FP16 modules kept in FP32 (``excluded``) get their casts back.
+        state, dtype and weights; the modules of an FP16 one that run in FP32 get their casts back.
         """
         torch = load("torch")
         device = next(model.parameters()).device
         if self.modelopt_state is not None:
             mto = load("modelopt.torch.opt")
             model = mto.restore_from_modelopt_state(model, dict(self.modelopt_state))
+            _saturate_fp8()
         if self.dtype == FLOAT16:
-            cast_half(model, self.quantization.get("excluded", ()))
+            cast_layers(model, LayerPrecisions.recorded(self.quantization))
         else:
             model.to(getattr(torch, self.dtype))
         model.load_state_dict(dict(self.state_dict), strict=True)
@@ -107,27 +114,67 @@ def _modelopt_state(model: Any) -> dict[str, Any] | None:
     return mto.modelopt_state(model) if mto.ModeloptStateManager.is_converted(model) else None
 
 
-def matches(name: str, patterns: Iterable[str]) -> bool:
-    """Whether module ``name`` or one of its parents matches one of the ``fnmatch`` ``patterns``."""
-    parts = name.split(".")
-    prefixes = [".".join(parts[:end]) for end in range(1, len(parts) + 1)]
-    return any(fnmatchcase(prefix, pattern) for pattern in patterns for prefix in prefixes)
-
-
-def cast_half(model: Any, keep_fp32: Iterable[str] = ()) -> Any:
-    """Cast ``model`` to FP16 in place, the modules matching ``keep_fp32`` (and their children) left in FP32: their
-    inputs are cast to FP32 and their outputs back to FP16. Returns ``model``.
+def cast_layers(model: Any, precisions: LayerPrecisions) -> Any:
+    """Cast ``model`` to its precisions (FP16 and FP32) in place. Where a module's differs from its parent's, its inputs
+    are cast to its own and its outputs back. Returns ``model``.
     """
     torch = load("torch")
-    keep_fp32 = tuple(keep_fp32)
-    model.half()
-    kept = [module for name, module in model.named_modules()
-            if name and matches(name, keep_fp32) and not matches(name.rpartition(".")[0], keep_fp32)]
-    for module in kept:
-        module.float()
-        module.register_forward_pre_hook(lambda _, args: _cast(args, torch.float32))
-        module.register_forward_hook(lambda _, __, output: _cast(output, torch.float16))
+    dtypes = {precision: getattr(torch, name) for precision, name in DTYPES.items()}
+    chosen = {"": precisions.default}
+    model.to(dtypes[precisions.default])
+    for name, module in list(model.named_modules())[1:]:   # parents first
+        outer, own = chosen[name.rpartition(".")[0]], precisions.of_module(name)
+        chosen[name] = own
+        if own != outer:
+            module.to(dtypes[own])
+            module.register_forward_pre_hook(
+                lambda _, args, kwargs, dtype=dtypes[own]: (
+                    _cast(args, dtype), {key: _cast(value, dtype) for key, value in kwargs.items()}), with_kwargs=True)
+            module.register_forward_hook(lambda _, __, output, dtype=dtypes[outer]: _cast(output, dtype))
     return model
+
+
+def _saturate_fp8() -> None:
+    """Make ModelOpt's FP8 quantizers saturate at their range, as QuantizeLinear and TensorRT do: 0.41's turn a larger
+    value (an input unlike the calibration samples) into NaN.
+    """
+    load("modelopt.torch.quantization.tensor_quant:scaled_e4m3_impl")
+    module = sys.modules["modelopt.torch.quantization.tensor_quant"]
+    original = module.scaled_e4m3_impl
+    if getattr(original, "saturates", False):
+        return
+
+    def saturating(inputs: Any, amax: Any = None) -> Any:
+        """ModelOpt's FP8 fake quantization of ``inputs`` limited to ``amax``."""
+        if amax is not None:
+            limit = amax.to(inputs.dtype)
+            inputs = inputs.clamp(-limit, limit)
+        return original(inputs, amax)
+
+    saturating.saturates = True
+    module.scaled_e4m3_impl = saturating
+
+
+@contextmanager
+def standard_fp8_nodes() -> Iterator[None]:
+    """Trace FP8 quantizers as standard QuantizeLinear / DequantizeLinear nodes (opset 19 on). ModelOpt 0.41 traces
+    operators of its own, whose unknown shapes fail the export of a convolution.
+    """
+    load("modelopt.torch.quantization.export_onnx:export_fp8")
+    module = sys.modules["modelopt.torch.quantization.export_onnx"]
+    original, module.export_fp8 = module.export_fp8, _export_fp8
+    try:
+        yield
+    finally:
+        module.export_fp8 = original
+
+
+def _export_fp8(graph: Any, inputs: Any, amax: Any, _: Any) -> Any:
+    """The Q/DQ nodes of one FP8 quantizer whose range is ``amax``."""
+    torch = load("torch")
+    scale = graph.op("Constant", value_t=torch.tensor(1.0 if amax is None else float(amax) / FP8_PEAK))
+    zero = graph.op("Constant", value_t=torch.zeros((), dtype=torch.float8_e4m3fn))
+    return graph.op("DequantizeLinear", graph.op("QuantizeLinear", inputs, scale, zero), scale, zero)
 
 
 def _cast(value: Any, dtype: Any) -> Any:
@@ -140,4 +187,4 @@ def _cast(value: Any, dtype: Any) -> Any:
     return value
 
 
-__all__ = ["FORMAT", "QuantizedCheckpoint", "cast_half", "is_quantized", "matches", "read", "save"]
+__all__ = ["FORMAT", "QuantizedCheckpoint", "cast_layers", "is_quantized", "read", "save", "standard_fp8_nodes"]

@@ -1,25 +1,29 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""What the exporter and the quantize methods do to ONNX graphs: find nodes by name, cast to FP16, read Q/DQ nodes.
+"""What the exporter and quantize methods do to ONNX graphs: check node patterns, cast to FP16, read Q/DQ nodes.
 
-``cast_fp16`` uses ONNX Runtime's converter: on a graph of ten thousand nodes ModelOpt's takes minutes, this one seconds.
+``cast_fp16`` uses ONNX Runtime's converter: on a graph of ten thousand nodes ModelOpt's takes minutes, this one
+seconds.
 """
 import heapq
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
 from khai.core.cv.loading import load
-from khai.core.cv.vocab import ErrorCode
+from khai.core.cv.vocab import ErrorCode, Precision
 from khai.core.errors import ValidationError
+
+from khai_pytorch.ops.layer_precisions import FLOATING, LayerPrecisions
 
 EXTERNAL_DATA_SUFFIX = ".data"
 # A protobuf holds at most 2 GiB: a graph with more weights than this keeps them in an external-data file.
 EMBEDDED_LIMIT_BYTES = 1_800_000_000
 QUANTIZE, DEQUANTIZE, CONSTANT = "QuantizeLinear", "DequantizeLinear", "Constant"
+QDQ = (QUANTIZE, DEQUANTIZE)
 HALF_QDQ_OPSET = 19   # the first opset whose Q/DQ nodes take FP16
-INT8_PEAK = 127       # the largest INT8 value of a symmetric range: peak = scale * 127
+INT8_PEAK, FP8_PEAK = 127, 448   # the largest value of each type: a symmetric range reaches scale * peak
 STANDARD_DOMAINS = frozenset({"", "ai.onnx"})
 
 
@@ -37,25 +41,18 @@ def plugin_nodes(model: Any) -> list[str]:
 
 def has_qdq(model: Any) -> bool:
     """Whether ``model`` has Q/DQ nodes."""
-    return any(node.op_type in (QUANTIZE, DEQUANTIZE) for node in model.graph.node)
+    return any(node.op_type in QDQ for node in model.graph.node)
 
 
-def matching(model: Any, patterns: Iterable[str]) -> list[Any]:
-    """The nodes of ``model`` whose name matches one of the ``fnmatch`` ``patterns``."""
-    patterns = tuple(patterns)
-    return [node for node in model.graph.node if any(fnmatchcase(node.name, pattern) for pattern in patterns)]
-
-
-def check_patterns(models: Iterable[Any], patterns: Mapping[str, Sequence[str]]) -> None:
-    """``invalid_arguments`` naming every pattern (by the param that gives it) no node of ``models`` matches: a typo
-    would otherwise change nothing without a word.
+def check_patterns(models: Iterable[Any], patterns: Iterable[str]) -> None:
+    """``invalid_arguments`` naming every ``layers`` pattern no node of ``models`` matches: a typo would otherwise
+    change nothing without a word.
     """
     names = {node.name for model in models for node in model.graph.node}
-    unmatched = [f"{param} {pattern!r}" for param, given in patterns.items() for pattern in given
-                 if not any(fnmatchcase(name, pattern) for name in names)]
+    unmatched = [repr(pattern) for pattern in patterns if not any(fnmatchcase(name, pattern) for name in names)]
     if unmatched:
         raise ValidationError(ErrorCode.INVALID_ARGUMENTS.value,
-                              f"No node of the graphs matches {', '.join(unmatched)}")
+                              f"No node of the graphs matches {', '.join(unmatched)} (layers)")
 
 
 # --- Files ---------------------------------------------------------------------------------------------------------
@@ -87,21 +84,21 @@ def _weight_bytes(model: Any) -> int:
 # --- FP16 ----------------------------------------------------------------------------------------------------------
 
 
-def cast_fp16(model: Any, directory: Path, keep_fp32: Iterable[str] = ()) -> Any:
-    """``model`` with its FP32 weights and tensors in FP16. Its inputs and outputs keep their types; so do INT8 layers,
-    the nodes named in ``keep_fp32`` (``fnmatch`` patterns) and the operators FP16 does not suit (ONNX Runtime's
+def cast_fp16(model: Any, directory: Path, precisions: LayerPrecisions | None = None) -> Any:
+    """``model`` with its FP32 weights and tensors in FP16. Its inputs and outputs keep their types; so do INT8 and FP8
+    layers, the nodes ``precisions`` keeps in FP32 and the operators FP16 does not suit (ONNX Runtime's
     ``DEFAULT_OP_BLOCK_LIST``: ``TopK``, ``Range``, ``Min`` ...). ``directory``: where a large model is written to
     infer its shapes.
     """
     onnx = load("onnx")
     convert = load("onnxruntime.transformers.float16:convert_float_to_float16")
-    kept = [node.name for node in matching(model, keep_fp32)]
+    kept = _fp32_nodes(model, precisions) if precisions is not None else []
     large = _weight_bytes(model) > EMBEDDED_LIMIT_BYTES
     if has_qdq(model) and opset(model) < HALF_QDQ_OPSET:
         if large:
             raise ValidationError(ErrorCode.INVALID_ARGUMENTS.value,
-                                  f"A graph over 2 GiB with INT8 layers is cast to FP16 from opset {HALF_QDQ_OPSET} on "
-                                  f"(this one has {opset(model)}): export it with that opset")
+                                  f"A graph over 2 GiB with quantized layers is cast to FP16 from opset "
+                                  f"{HALF_QDQ_OPSET} on (this one has {opset(model)}): export it with that opset")
         model = onnx.version_converter.convert_version(model, HALF_QDQ_OPSET)
     if large:
         path = directory / "to-cast.onnx"
@@ -113,6 +110,24 @@ def cast_fp16(model: Any, directory: Path, keep_fp32: Iterable[str] = ()) -> Any
         converted = convert(model, keep_io_types=True, node_block_list=kept)
     _sort(converted.graph)
     return converted
+
+
+def _fp32_nodes(model: Any, precisions: LayerPrecisions) -> list[str]:
+    """The names of the nodes that run in FP32. A quantized one runs at ``precisions.rest`` beside its Q/DQ nodes, and
+    Q/DQ nodes go with the nodes they feed: a cast between them would hide the pair from an engine builder.
+    """
+    asked = {node.name: precisions.of_node(node.name) for node in model.graph.node}
+    feeds_fp32 = {name: (precision if precision in FLOATING else precisions.rest) == Precision.FP32
+                  for name, precision in asked.items()}
+    users: dict[str, list[Any]] = {}
+    for node in model.graph.node:
+        for name in node.input:
+            users.setdefault(name, []).append(node)
+    for operator in (DEQUANTIZE, QUANTIZE):   # from the nodes they feed up
+        for node in model.graph.node:
+            if node.op_type == operator:
+                feeds_fp32[node.name] = all(feeds_fp32[user.name] for user in users.get(node.output[0], []))
+    return [name for name, kept in feeds_fp32.items() if kept]
 
 
 def _sort(graph: Any) -> None:
@@ -156,9 +171,17 @@ def _used(node: Any) -> set[str]:
 # --- Q/DQ nodes ----------------------------------------------------------------------------------------------------
 
 
+def quantized_names(model: Any) -> list[str]:
+    """The names of the nodes of ``model`` that take a dequantized tensor."""
+    dequantized = {node.output[0] for node in model.graph.node if node.op_type == DEQUANTIZE}
+    return [node.name for node in model.graph.node
+            if node.op_type not in QDQ and dequantized.intersection(node.input)]
+
+
 def quantized_nodes(model: Any, graph_name: str) -> list[dict[str, Any]]:
     """Every node of ``model`` that takes a dequantized tensor, as ``components.QuantizedNode`` fields: the largest
-    absolute value of each activation (its scale * 127) and the axis its weight has a scale per index of.
+    absolute value of each activation (its scale times the type's largest value) and the axis its weight has a scale per
+    index of.
     """
     numpy_helper = load("onnx.numpy_helper")
     producers = {output: node for node in model.graph.node for output in node.output}
@@ -167,7 +190,7 @@ def quantized_nodes(model: Any, graph_name: str) -> list[dict[str, Any]]:
                       if node.op_type == CONSTANT and node.attribute[0].HasField("t")})
     found = []
     for node in model.graph.node:
-        if node.op_type in (QUANTIZE, DEQUANTIZE):
+        if node.op_type in QDQ:
             continue
         dequantizers = [producers[name] for name in node.input
                         if name in producers and producers[name].op_type == DEQUANTIZE]
@@ -179,7 +202,8 @@ def quantized_nodes(model: Any, graph_name: str) -> list[dict[str, Any]]:
             quantize = producers.get(dequantize.input[0])
             tensor = quantize.input[0] if quantize is not None and quantize.op_type == QUANTIZE else dequantize.input[0]
             if not _constant(tensor, producers, constants):
-                activations[tensor] = float(scale.max()) * INT8_PEAK
+                fp8 = constants[dequantize.input[2]].data_type == load("onnx").TensorProto.FLOAT8E4M3FN
+                activations[tensor] = float(scale.max()) * (FP8_PEAK if fp8 else INT8_PEAK)
             elif scale.size > 1:
                 weight_axis = next((entry.i for entry in dequantize.attribute if entry.name == "axis"), 1)
         found.append({"graph": graph_name, "node": node.name, "op_type": node.op_type, "activations": activations,
@@ -202,5 +226,5 @@ def _constant(tensor: str, producers: Mapping[str, Any], constants: Mapping[str,
     return True
 
 
-__all__ = ["HALF_QDQ_OPSET", "cast_fp16", "check_patterns", "has_qdq", "matching", "opset", "plugin_nodes",
-           "quantized_nodes", "save"]
+__all__ = ["CONSTANT", "FP8_PEAK", "HALF_QDQ_OPSET", "INT8_PEAK", "QDQ", "cast_fp16", "check_patterns", "has_qdq",
+           "opset", "plugin_nodes", "quantized_names", "quantized_nodes", "save"]

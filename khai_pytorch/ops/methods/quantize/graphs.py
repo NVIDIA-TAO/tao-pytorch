@@ -2,27 +2,29 @@
 # SPDX-License-Identifier: Apache-2.0
 """Quantize the ONNX graphs of an export (``QuantizeRequest.exported``): new graphs and a new ``export.json``.
 
-``quantize_export`` is the run every quantize method shares: lay the export out, check it, the name patterns and the
-calibration samples, let the method change each selected graph (``QuantizeMethod.quantize_graph``), cast the layers
-without Q/DQ nodes to FP16 when the method asks for it, and store the changed graphs. Graphs that were not selected
-and the sidecars stay the files they were. The graphs keep their file names, inputs and outputs.
+``quantize_export`` lays the export out, checks it, the name patterns and the calibration samples, puts Q/DQ nodes into
+each selected graph (``onnx_qdq``), casts the layers that run in FP16 and stores the changed graphs. Graphs that were
+not selected and the sidecars stay the files they were. The graphs keep their file names, inputs and outputs.
 """
 import hashlib
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from glob import escape
 from importlib import metadata as distributions
 from pathlib import Path
 from typing import Any
 
 from khai.core.cv.loading import load
 from khai.core.cv.schema.components import Quantized
-from khai.core.cv.schema.export import CALIBRATED_PRECISIONS, ExportMetadata, FileEntry, Graph, Quantization
+from khai.core.cv.schema.export import ExportMetadata, FileEntry, Graph, Quantization
 from khai.core.cv.validation import canonical_json, file_sha256
-from khai.core.cv.vocab import ArtifactSchema, Device, ErrorCode, Precision, Role
+from khai.core.cv.vocab import ArtifactSchema, Device, ErrorCode, Precision, QuantizedPrecision, Role
 from khai.core.errors import KhaiError, ValidationError
 from khai.op.exported import StagedExport, select_graphs, stage_export
 
 from khai_pytorch.ops import onnx_graphs
+from khai_pytorch.ops.layer_precisions import LayerPrecisions
+from khai_pytorch.ops.methods.quantize import onnx_qdq
+from khai_pytorch.ops.methods.quantize.calibration import TOOL, algorithm_options, invalid, picked
 
 QUANTIZED_FOLDER, CAST_FOLDER = "quantized", "casting"
 MODELOPT, ONNXRUNTIME = "nvidia-modelopt", "onnxruntime"
@@ -30,74 +32,74 @@ RUNTIME_DISTRIBUTIONS = ("onnxruntime-gpu", ONNXRUNTIME)
 PRODUCER_LIBRARIES = ("onnx", MODELOPT)
 
 
-@dataclass(frozen=True)
-class GraphWork:
-    """One graph to quantize: its ONNX file, where a tool may write, the calibration samples it takes (input name ->
-    ``.npy`` file; [] for a method without calibration) and the device to calibrate on.
-    """
-
-    name: str
-    source: Path
-    target: Path
-    samples: Sequence[Mapping[str, Path]]
-    device: str
-
-
-@dataclass(frozen=True)
-class GraphPlan:
-    """How a method quantizes graphs: the node patterns by the param that gives them (each must match a node), the
-    precision of the layers without Q/DQ nodes, the ones kept in FP32, and the method's part of the ``Quantization``
-    record of ``export.json``.
-    """
-
-    patterns: Mapping[str, Sequence[str]]
-    other_precision: str
-    record: Mapping[str, Any]
-    keep_fp32: Sequence[str] = field(default_factory=tuple)
-
-
-def quantize_export(method: Any, request: Mapping[str, Any], context: Any) -> dict[str, Any]:
-    """The ``Quantized`` result of quantizing the request's export with ``method``. ``invalid_arguments`` for an export
-    of another model, one the method does not take, a pattern no node matches or samples that do not fit the graphs.
+def quantize_export(method: str, precisions: LayerPrecisions, params: Mapping[str, Any], request: Mapping[str, Any],
+                    context: Any) -> dict[str, Any]:
+    """The ``Quantized`` result of giving the nodes of the request's export their ``precisions``. ``params``: the
+    calibration's. ``invalid_arguments`` for an export of another model or one that is quantized already, options an
+    export does not take, a pattern no node matches or samples that do not fit the graphs.
     """
     staged = stage_export(request["exported"], context.artifacts, context.workspace)
     if staged.metadata.model != request["model"]:
-        raise _invalid(f"The export is of {staged.metadata.model}, the request of {request['model']}")
+        raise invalid(f"The export is of {staged.metadata.model}, the request of {request['model']}")
     graphs = select_graphs(staged.metadata, request.get("graphs") or [])
-    method.check_export(staged.metadata)
-    plan = method.graph_plan()
+    _check_export(staged.metadata, precisions, params)
     onnx = load("onnx")
-    onnx_graphs.check_patterns(
-        (onnx.load(str(staged.graph_file(graph)), load_external_data=False) for graph in graphs), plan.patterns)
-    samples = method.pick(request.get("samples") or [])
+    sources = {graph.name: onnx.load(str(staged.graph_file(graph)), load_external_data=False) for graph in graphs}
+    onnx_graphs.check_patterns(sources.values(), precisions.patterns)
+    samples = _samples(request, precisions, params)
     feeds = _feeds(samples, graphs, context.artifacts)
     device = (request.get("config") or {}).get("device") or Device.CUDA.value
+    options = onnx_qdq.Options(precisions, params["algorithm"], device)
+    if precisions.selective and not any(onnx_qdq.asked(model, precisions) for model in sources.values()):
+        raise invalid(f"layers leaves no node in {precisions.lowest}: it takes {', '.join(onnx_qdq.WEIGHTED)} nodes")
 
     changed, nodes, opsets = {}, [], []
     for graph in graphs:
-        target = context.workspace / QUANTIZED_FOLDER / graph.file.path
-        model = method.quantize_graph(
-            GraphWork(graph.name, staged.graph_file(graph), target, feeds.get(graph.name, []), device))
+        source, target = staged.graph_file(graph), context.workspace / QUANTIZED_FOLDER / graph.file.path
+        if precisions.calibrated and (not precisions.selective or onnx_qdq.asked(sources[graph.name], precisions)):
+            model = onnx_qdq.quantize(source, target, feeds[graph.name], options)
+        else:
+            model = onnx.load(str(source))
         nodes += onnx_graphs.quantized_nodes(model, graph.name)
-        if plan.other_precision == Precision.FP16:
-            model = onnx_graphs.cast_fp16(model, context.workspace / CAST_FOLDER, plan.keep_fp32)
+        if Precision.FP16 in precisions.floating:
+            model = onnx_graphs.cast_fp16(model, context.workspace / CAST_FOLDER, precisions)
         _check_interface(model, graph)
         opsets.append(onnx_graphs.opset(model))
         changed[graph.name] = (target, onnx_graphs.save(model, target))
 
-    record = dict(plan.record)
-    if record["precision"] in CALIBRATED_PRECISIONS:
-        record["calibration"] = {"dataset": _samples_digest(request["samples"]), "role": Role.CALIBRATION.value,
-                                 "samples": len(samples), **record["calibration"]}
+    record = {"precision": precisions.lowest.value, "method": method, "explicit": precisions.calibrated,
+              **precisions.record, "excluded": [], "export": staged.digest}
+    if precisions.calibrated:
+        record.update(tool=TOOL, tool_version=load("modelopt").__version__, per_channel_weights=True, calibration={
+            "dataset": _samples_digest(request["samples"]), "role": Role.CALIBRATION.value, "samples": len(samples),
+            **algorithm_options(params)})
+    else:
+        record.update(tool=ONNXRUNTIME, tool_version=runtime_version())
     exported = _store(staged, request["exported"], changed, context.artifacts,
                       {"quantization": _combined(staged, record),
                        "opset_version": max(staged.metadata.opset_version, *opsets)})
-    result = {"schema_version": 1, "exported": exported, "precision": record["precision"], "method": record["method"],
-              "included": record.get("included", []), "excluded": record.get("excluded", []),
+    result = {"schema_version": 1, "exported": exported, "precision": record["precision"], "method": method,
+              "default_precision": record["default_precision"], "layers": record["layers"], "excluded": [],
               "calibration": record.get("calibration"), "nodes": nodes,
               "provenance": {**{key: record[key] for key in ("tool", "tool_version", "explicit")},
                              "source": request["exported"]["metadata"]}}
     return dict(Quantized.check(result, "quantize result"))
+
+
+def _check_export(metadata: ExportMetadata, precisions: LayerPrecisions, params: Mapping[str, Any]) -> None:
+    """An export with layers left to change, and options ModelOpt has for ONNX graphs."""
+    done = metadata.quantization
+    if not precisions.calibrated:
+        if done is not None and (done.precision == QuantizedPrecision.FP16 or done.default_precision and Precision.FP16
+                                 in LayerPrecisions.recorded(done.to_json()).floating):
+            raise invalid("The export's graphs are in FP16 already")
+        return
+    if done is not None:
+        raise invalid(f"The export is quantized already ({done.precision}); quantize the floating-point one")
+    if params["algorithm"] not in onnx_qdq.ALGORITHMS:
+        raise invalid(f"An export is calibrated with {' or '.join(onnx_qdq.ALGORITHMS)}, not {params['algorithm']}")
+    if not params["per_channel_weights"]:
+        raise invalid("An export's weights always have a scale per channel (per_channel_weights)")
 
 
 def runtime_version() -> str:
@@ -110,11 +112,16 @@ def runtime_version() -> str:
     return str(load("onnxruntime").__version__)
 
 
-def _invalid(message: str) -> ValidationError:
-    return ValidationError(ErrorCode.INVALID_ARGUMENTS.value, message)
-
-
 # --- Samples -------------------------------------------------------------------------------------------------------
+
+
+def _samples(request: Mapping[str, Any], precisions: LayerPrecisions, params: Mapping[str, Any]) -> list[Any]:
+    """The calibration samples used: ``calibration_samples`` of the request's, or none for a cast."""
+    given = request.get("samples") or []
+    if precisions.calibrated != bool(given):
+        raise invalid(f"{precisions.lowest} needs calibration samples (samples)" if precisions.calibrated else
+                      "FP16 is not calibrated: give samples only with INT8 or FP8 layers")
+    return picked(given, params["calibration_samples"], params.get("seed"))
 
 
 def _samples_digest(samples: Sequence[Mapping[str, Any]]) -> str:
@@ -134,13 +141,13 @@ def _feeds(samples: Sequence[Mapping[str, Any]], graphs: Sequence[Graph], artifa
         if given != wanted:
             problems = [f"{text} {', '.join(sorted(names))}" for text, names in
                         (("no", wanted - given), ("unknown", given - wanted)) if names]
-            raise _invalid(f"sample {sample['id']}: the graphs take {', '.join(sorted(wanted))}: {'; '.join(problems)}")
+            raise invalid(f"sample {sample['id']}: the graphs take {', '.join(sorted(wanted))}: {'; '.join(problems)}")
         files = {name: _staged(artifacts, tensor, f"sample {sample['id']}: input {name}")
                  for name, tensor in sample["inputs"].items()}
         for graph in graphs:
             batches = {_batch(files[tensor.name], tensor, sample["id"]) for tensor in graph.inputs}
             if len(batches) > 1:
-                raise _invalid(f"sample {sample['id']}: its inputs have different batches {sorted(batches)}")
+                raise invalid(f"sample {sample['id']}: its inputs have different batches {sorted(batches)}")
             feeds[graph.name].append({tensor.name: files[tensor.name] for tensor in graph.inputs})
     return feeds
 
@@ -150,7 +157,7 @@ def _staged(artifacts: Any, reference: Mapping[str, str], what: str) -> Path:
     try:
         return artifacts.path(reference)
     except FileNotFoundError:
-        raise _invalid(f"{what} is not staged for this Job") from None
+        raise invalid(f"{what} is not staged for this Job") from None
     except ValueError as error:
         raise ValidationError(ErrorCode.CHECKSUM_MISMATCH.value, f"{what}: {error}") from None
 
@@ -161,12 +168,12 @@ def _batch(path: Path, tensor: Any, sample: str) -> int:
     try:
         header = numpy.load(path, mmap_mode="r", allow_pickle=False)
     except (OSError, ValueError) as error:
-        raise _invalid(f"sample {sample}: input {tensor.name} is not an .npy tensor: {error}") from None
+        raise invalid(f"sample {sample}: input {tensor.name} is not an .npy tensor: {error}") from None
     dtype, shape = str(header.dtype), list(header.shape)
     fits = dtype == tensor.dtype and len(shape) == len(tensor.shape) and all(
         size == expected or isinstance(expected, str) for size, expected in zip(shape, tensor.shape))
     if not fits:
-        raise _invalid(f"sample {sample}: input {tensor.name} is {dtype}{shape}, the graph takes "
+        raise invalid(f"sample {sample}: input {tensor.name} is {dtype}{shape}, the graph takes "
                        f"{tensor.dtype}{tensor.shape}")
     return shape[0]
 
@@ -186,15 +193,18 @@ def _check_interface(model: Any, graph: Graph) -> None:
 
 
 def _combined(staged: StagedExport, record: Mapping[str, Any]) -> dict[str, Any]:
-    """The ``quantization`` of the new ``export.json``: ``record`` made from this export; an INT8 export cast to FP16
-    keeps the record of its INT8 layers, with the precision of the others.
+    """The ``quantization`` of the new ``export.json``: ``record``; an INT8 or FP8 export whose other layers were cast
+    keeps the record of its quantized layers, by their names, with the precisions of the others.
     """
     previous = staged.metadata.quantization
-    if previous is not None:
-        combined = {**previous.to_json(), "other_precision": record["precision"], "keep_fp32": record["keep_fp32"]}
-    else:
-        combined = {**record, "export": staged.digest}
-    return Quantization.check(combined, "quantization")
+    if previous is None:
+        return dict(Quantization.check(record, "quantization"))
+    onnx = load("onnx")
+    names = [name for graph in staged.metadata.graphs for name in onnx_graphs.quantized_names(
+        onnx.load(str(staged.graph_file(graph)), load_external_data=False))]
+    quantized = [{"match": [escape(name) for name in names], "precision": previous.precision}] if names else []
+    return dict(Quantization.check({**previous.to_json(), "default_precision": record["default_precision"],
+                                    "layers": [*record["layers"], *quantized]}, "quantization"))
 
 
 def _store(staged: StagedExport, exported: Mapping[str, Any], changed: Mapping[str, tuple[Path, list[Path]]],
@@ -239,4 +249,4 @@ def _libraries() -> dict[str, str]:
     return versions
 
 
-__all__ = ["GraphPlan", "GraphWork", "quantize_export", "runtime_version"]
+__all__ = ["quantize_export"]

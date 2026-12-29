@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""The quantize methods on the ONNX graphs of an export, as a Job and as ``khai-op quantize``."""
+"""``quantize.ptq`` on the ONNX graphs of an export, as a Job and as ``khai-op quantize``."""
 import json
 from pathlib import Path
 
@@ -20,7 +20,8 @@ import onnxruntime
 import pytest
 
 from khai_pytorch.ops import onnx_graphs
-from khai_pytorch.ops.methods.quantize import MixedPrecision, PtqFp16, PtqInt8, onnx_int8
+from khai_pytorch.ops.layer_precisions import LayerPrecisions
+from khai_pytorch.ops.methods.quantize import Ptq, onnx_qdq
 
 pytest.importorskip("modelopt.onnx.quantization")
 
@@ -92,10 +93,10 @@ class Workbench:
             "shape": [axis.dim_value for axis in model.graph.output[0].type.tensor_type.shape.dim]}])
         metadata.write_text(json.dumps(document))
 
-    def request(self, precision="int8", exported=None, **changes) -> dict:
+    def request(self, exported=None, calibrated=True, **changes) -> dict:
         exported = exported or staged_export(self.export, self.artifacts)[0]
-        samples = {"samples": staged_samples(self.samples, self.artifacts)} if precision == "int8" else {}
-        return {"schema_version": 1, "model": "tiny", "exported": exported, "precision": precision,
+        samples = {"samples": staged_samples(self.samples, self.artifacts)} if calibrated else {}
+        return {"schema_version": 1, "model": "tiny", "exported": exported,
                 "config": {"device": "cpu"}, "graphs": ["depth"], **samples, **changes}
 
     def run(self, method, request) -> dict:
@@ -117,8 +118,15 @@ def bench(tmp_path):
     return Workbench(tmp_path)
 
 
-def int8(cls=PtqInt8, name="ptq_int8", **params):
-    return cls({**method_params(Module.QUANTIZE, name), **params})
+def ptq(precision="fp16", layers=(), **params):
+    """The method with ``layers`` given as (precision, pattern, ...) entries."""
+    layers = [{"match": list(match), "precision": name} for name, *match in layers]
+    return Ptq({**method_params(Module.QUANTIZE, "ptq"), "precision": precision, "layers": layers, **params})
+
+
+def int8(*match, **params):
+    """INT8 for the nodes that match, FP16 for the others."""
+    return ptq(layers=[("int8", *match)], **params)
 
 
 def types(model):
@@ -133,17 +141,19 @@ def predict(model, image):
     return session.run(None, {"image": image})[0]
 
 
-def test_int8_quantizes_the_included_nodes_and_runs_the_others_in_fp16(bench):
-    result = bench.run(int8(include=["/features/*", DECONV]), bench.request())
+def test_int8_quantizes_the_named_nodes_and_runs_the_others_in_fp16(bench):
+    result = bench.run(int8("/features/*", DECONV), bench.request())
     nodes = {node["node"]: node for node in result["nodes"]}
     assert set(nodes) == {CONV, DECONV}                                   # the Relu it also matches has no weights
     assert nodes[CONV]["activations"]["image"] == pytest.approx(max(PEAKS), rel=1e-4)    # of every sample, not the last
     assert nodes[CONV]["weight_axis"] == 0 and nodes[DECONV]["weight_axis"] == 1
-    assert result["included"] == ["/features/*", DECONV] and result["calibration"]["samples"] == len(PEAKS)
+    assert result["layers"] == [{"match": ["/features/*", DECONV], "precision": "int8"}]
+    assert result["precision"] == "int8" and result["default_precision"] == "fp16"
+    assert result["calibration"]["samples"] == len(PEAKS)
 
     metadata, model = bench.metadata(result), bench.graph(result)
     record = metadata.quantization
-    assert (record.precision, record.other_precision, record.export) == (
+    assert (record.precision, record.default_precision, record.export) == (
         "int8", "fp16", file_sha256(bench.export / "export.json"))
     assert metadata.source == "a" * 64 and metadata.opset_version == onnx_graphs.opset(model) >= 19
     assert model.graph.input[0].type.tensor_type.elem_type == TensorProto.FLOAT
@@ -155,7 +165,7 @@ def test_int8_quantizes_the_included_nodes_and_runs_the_others_in_fp16(bench):
 
 def test_the_source_the_other_graph_and_the_sidecar_stay_the_files_they_were(bench):
     source = file_sha256(bench.export / "depth.onnx")
-    result = bench.run(int8(), bench.request())
+    result = bench.run(ptq("int8"), bench.request())
     assert file_sha256(bench.export / "depth.onnx") == source             # ModelOpt writes over the file it reads
     before = parse_export_metadata(json.loads((bench.export / "export.json").read_text()))
     after = bench.metadata(result)
@@ -166,19 +176,81 @@ def test_the_source_the_other_graph_and_the_sidecar_stay_the_files_they_were(ben
     assert {node["graph"] for node in result["nodes"]} == {"depth"}
 
 
-def test_other_precision_fp32_and_keep_fp32_leave_nodes_in_fp32(bench):
-    whole = bench.graph(bench.run(int8(include=[CONV], other_precision="fp32"), bench.request()))
+def test_each_layer_runs_at_its_own_precision(bench):
+    whole = bench.graph(bench.run(ptq("fp32", [("int8", CONV)]), bench.request()))
     assert TensorProto.FLOAT16 not in types(whole).values()
-    some = bench.graph(bench.run(int8(include=[CONV], keep_fp32=["/head/*"]), bench.request()))
+    result = bench.run(ptq(layers=[("int8", CONV), ("fp32", "/head/*")]), bench.request())
+    some = bench.graph(result)
     assert types(some)["w2"] == TensorProto.FLOAT and types(some)["w1"] == TensorProto.FLOAT16
+    halves = bench.graph(bench.run(ptq("fp32", [("int8", CONV), ("fp16", "/head/*")]), bench.request()))
+    assert types(halves)["w2"] == TensorProto.FLOAT16 and types(halves)["w1"] == TensorProto.FLOAT
 
 
-def test_exclude_wins_and_mixed_precision_keeps_its_layers_unquantized(bench):
-    result = bench.run(int8(include=["*Conv*"], exclude=[LAST]), bench.request())
-    assert {node["node"] for node in result["nodes"]} == {CONV, DECONV}
-    mixed = bench.run(int8(MixedPrecision, "mixed_precision", keep_fp16=["/up/*"], include=["*Conv*"]), bench.request())
-    assert {node["node"] for node in mixed["nodes"]} == {CONV, LAST}
-    assert mixed["excluded"] == ["/up/*"] and types(bench.graph(mixed))["w1"] == TensorProto.FLOAT16
+def test_the_last_entry_that_matches_a_layer_wins(bench):
+    result = bench.run(ptq(layers=[("int8", "*Conv*"), ("fp16", "/up/*", LAST), ("int8", LAST)]), bench.request())
+    assert {node["node"] for node in result["nodes"]} == {CONV, LAST}
+    assert types(bench.graph(result))["w1"] == TensorProto.FLOAT16
+    every = bench.run(ptq("int8", [("fp32", "/head/*"), ("fp16", CONV)]), bench.request())
+    assert {node["node"] for node in every["nodes"]} == {DECONV}
+    model = types(bench.graph(every))
+    assert model["w0"] == TensorProto.FLOAT16 and model["w2"] == TensorProto.FLOAT
+
+
+def test_no_cast_comes_between_a_quantized_node_and_its_qdq_nodes(bench):
+    # the FP32 pattern matches the names ModelOpt gives the Q/DQ nodes of the node that is INT8 after all
+    model = bench.graph(bench.run(ptq(layers=[("fp32", "*"), ("int8", DECONV)]), bench.request()))
+    producers = {output: node for node in model.graph.node for output in node.output}
+    deconvolution = next(node for node in model.graph.node if node.name == DECONV)
+    for name in deconvolution.input:
+        dequantize = producers[name]
+        assert dequantize.op_type == "DequantizeLinear"
+        assert dequantize.input[0] not in producers or producers[dequantize.input[0]].op_type == "QuantizeLinear"
+
+
+FP8 = TensorProto.FLOAT8E4M3FN
+
+
+def test_fp8_quantizes_convolutions_and_runs_the_others_in_fp16(bench):
+    model = onnx.load(str(bench.export / "depth.onnx"))
+    random = np.random.default_rng(2)
+    wide = {"w0": (16, 16, 3, 3), "w1": (16, 24, 2, 2), "w2": (16, 24, 3, 3)}
+    for tensor in model.graph.initializer:
+        if tensor.name in wide:
+            weight = random.normal(size=wide[tensor.name]).astype(np.float32)
+            tensor.CopyFrom(numpy_helper.from_array(weight, tensor.name))
+    model.graph.input[0].type.tensor_type.shape.dim[1].dim_value = 16
+    model.graph.output[0].type.tensor_type.shape.dim[1].dim_value = 16
+    metadata = json.loads((bench.export / "export.json").read_text())
+    metadata["graphs"][0]["inputs"][0]["shape"] = [1, 16, 8, 8]
+    (bench.export / "export.json").write_text(json.dumps(metadata))
+    bench.replace(model)
+    for sample in bench.samples.iterdir():
+        np.save(sample / "image.npy", np.tile(np.load(sample / "image.npy"), (1, 4, 1, 1)))
+
+    result = bench.run(ptq(layers=[("fp8", "*Conv")]), bench.request())
+    assert result["precision"] == "fp8" and {node["node"] for node in result["nodes"]} == {CONV, LAST}
+    [first] = [node for node in result["nodes"] if node["node"] == CONV]
+    assert first["activations"]["image"] == pytest.approx(max(PEAKS), rel=1e-4) and first["weight_axis"] == 0
+    half = bench.graph(result)
+    zeros = {tensor.data_type for node in half.graph.node if node.op_type == "QuantizeLinear"
+             for tensor in half.graph.initializer if tensor.name == node.input[2]}
+    assert zeros == {FP8} and types(half)["w1"] == TensorProto.FLOAT16
+    image = np.load(bench.samples / "s1/image.npy")
+    assert np.corrcoef(predict(half, image).ravel(), predict(model, image).ravel())[0, 1] > 0.98
+    every = bench.run(ptq("fp8"), bench.request())
+    assert {node["node"] for node in every["nodes"]} == {CONV, LAST}
+    with pytest.raises(ValidationError, match=f"does not quantize {DECONV} to fp8.*not a transposed one"):
+        bench.run(ptq(layers=[("fp8", CONV, DECONV)]), bench.request())
+
+
+def test_only_the_graphs_with_a_named_node_are_calibrated(bench):
+    model = onnx.load(str(bench.export / "depth.onnx"))
+    next(node for node in model.graph.node if node.name == CONV).name = "/only/Conv"
+    bench.replace(model)
+    result = bench.run(int8("/only/*"), bench.request(graphs=[]))
+    assert [node["graph"] for node in result["nodes"]] == ["depth"]
+    other = bench.graph(result, 1)
+    assert not onnx_graphs.has_qdq(other) and types(other)["w0"] == TensorProto.FLOAT16
 
 
 def test_a_convolution_modelopt_leaves_out_fails_when_named_and_is_reported_otherwise(bench, caplog):
@@ -191,21 +263,21 @@ def test_a_convolution_modelopt_leaves_out_fails_when_named_and_is_reported_othe
     model.graph.output[0].type.tensor_type.shape.dim[1].dim_value = 3
     bench.replace(model)
     with pytest.raises(ValidationError, match=f"does not quantize {LAST} "):
-        bench.run(int8(include=[CONV, LAST]), bench.request())
-    result = bench.run(int8(include=["*Conv"]), bench.request())
+        bench.run(int8(CONV, LAST), bench.request())
+    result = bench.run(int8("*Conv"), bench.request())
     assert [node["node"] for node in result["nodes"]] == [CONV] and LAST in caplog.text
 
 
 def test_calibration_samples_and_seed_pick_the_samples(bench):
-    first = bench.run(int8(include=[CONV], calibration_samples=1), bench.request())
+    first = bench.run(int8(CONV, calibration_samples=1), bench.request())
     assert first["calibration"]["samples"] == 1
     assert first["nodes"][0]["activations"]["image"] == pytest.approx(PEAKS[0], rel=1e-4)
-    entropy = bench.run(int8(include=[CONV], algorithm="entropy"), bench.request())
+    entropy = bench.run(int8(CONV, algorithm="entropy"), bench.request())
     assert 0 < entropy["nodes"][0]["activations"]["image"] <= max(PEAKS) * 1.001
 
 
 def test_fp16_casts_a_graph_and_one_with_int8_layers(bench):
-    plain = bench.run(PtqFp16({"keep_fp32": [LAST]}), bench.request("fp16"))
+    plain = bench.run(ptq(layers=[("fp32", LAST)]), bench.request(calibrated=False))
     model = bench.graph(plain)
     assert plain["nodes"] == []
     assert types(model)["w0"] == TensorProto.FLOAT16 and types(model)["w2"] == TensorProto.FLOAT
@@ -214,29 +286,33 @@ def test_fp16_casts_a_graph_and_one_with_int8_layers(bench):
     np.testing.assert_allclose(predict(model, image), expected, rtol=0.01, atol=0.2)
     assert bench.metadata(plain).quantization.precision == "fp16"
 
-    quantized = bench.run(int8(include=[CONV], other_precision="fp32"), bench.request())
-    half = bench.run(PtqFp16({"keep_fp32": []}), bench.request("fp16", quantized["exported"]))
+    quantized = bench.run(ptq("fp32", [("int8", "/features/*")]), bench.request())
+    half = bench.run(ptq(layers=[("fp32", "/up/*")]), bench.request(quantized["exported"], calibrated=False))
     record = bench.metadata(half).quantization
-    assert (record.precision, record.other_precision, record.method) == ("int8", "fp16", "ptq_int8")
-    assert [node["node"] for node in half["nodes"]] == [CONV] and types(bench.graph(half))["w2"] == TensorProto.FLOAT16
+    assert (record.precision, record.default_precision, record.calibration.samples) == ("int8", "fp16", len(PEAKS))
+    precisions = LayerPrecisions.recorded(record.to_json())
+    assert [precisions.of_node(name) for name in (CONV, DECONV, LAST)] == ["int8", "fp32", "fp16"]
+    assert [node["node"] for node in half["nodes"]] == [CONV]
+    assert types(bench.graph(half))["w2"] == TensorProto.FLOAT16 and types(bench.graph(half))["w1"] == TensorProto.FLOAT
     with pytest.raises(ValidationError, match="in FP16 already"):
-        bench.run(PtqFp16({"keep_fp32": []}), bench.request("fp16", half["exported"]))
+        bench.run(ptq(), bench.request(half["exported"], calibrated=False))
     with pytest.raises(ValidationError, match="quantized already"):
-        bench.run(int8(), bench.request(exported=quantized["exported"]))
+        bench.run(ptq("int8"), bench.request(quantized["exported"]))
 
 
-@pytest.mark.parametrize(("params", "message"), [
-    ({"include": ["/typo/*"]}, "No node of the graphs matches include '/typo/\\*'"),
-    ({"exclude": ["/typo"]}, "exclude '/typo'"),
-    ({"keep_fp32": ["/typo"]}, "keep_fp32 '/typo'"),
-    ({"include": ["/features/Relu"]}, "include leaves no node"),
-    ({"include": [CONV], "exclude": [CONV]}, "include leaves no node"),
-    ({"algorithm": "percentile", "percentile": 99.9}, "calibrated with max or entropy, not percentile"),
-    ({"per_channel_weights": False}, "a scale per channel"),
+@pytest.mark.parametrize(("method", "calibrated", "message"), [
+    (ptq(layers=[("int8", "/typo/*")]), True, "No node of the graphs matches '/typo/\\*'"),
+    (ptq(layers=[("fp32", "/typo")]), False, "matches '/typo'"),
+    (int8("/features/Relu"), True, "layers leaves no node in int8"),
+    (ptq(layers=[("int8", CONV), ("fp16", CONV)]), True, "layers leaves no node in int8"),
+    (ptq("int8", algorithm="percentile", percentile=99.9), True, "calibrated with max or entropy, not percentile"),
+    (ptq("int8", per_channel_weights=False), True, "a scale per channel"),
+    (ptq("int8"), False, "int8 needs calibration samples"),
+    (ptq(), True, "FP16 is not calibrated"),
 ])
-def test_options_an_export_does_not_take_fail_with_the_reason(bench, params, message):
+def test_options_an_export_does_not_take_fail_with_the_reason(bench, method, calibrated, message):
     with pytest.raises(ValidationError, match=message) as raised:
-        bench.run(int8(**params), bench.request())
+        bench.run(method, bench.request(calibrated=calibrated))
     assert raised.value.code == "invalid_arguments"
 
 
@@ -249,7 +325,7 @@ def test_samples_that_do_not_fit_the_graph_fail_with_the_reason(bench, name, val
     (bench.samples / "s2/image.npy").unlink()
     np.save(bench.samples / f"s2/{name}.npy", value)
     with pytest.raises(ValidationError, match=message):
-        bench.run(int8(), bench.request())
+        bench.run(ptq("int8"), bench.request())
 
 
 def test_a_graph_with_plugin_nodes_is_cast_but_not_quantized(bench):
@@ -258,16 +334,16 @@ def test_a_graph_with_plugin_nodes_is_cast_but_not_quantized(bench):
     model.opset_import.append(helper.make_opsetid("trt.plugins", 1))
     bench.replace(model)
     with pytest.raises(ValidationError, match="plugin nodes .*/features/Relu"):
-        bench.run(int8(), bench.request())
-    result = bench.run(PtqFp16({"keep_fp32": ["/features/Relu"]}), bench.request("fp16"))
+        bench.run(ptq("int8"), bench.request())
+    result = bench.run(ptq(layers=[("fp32", "/features/Relu")]), bench.request(calibrated=False))
     nodes = {node.name: node for node in bench.graph(result).graph.node}
     assert nodes["/features/Relu"].domain == "trt.plugins" and "/features/Conv" in nodes
 
 
 def test_a_gpu_calibration_that_would_run_on_the_cpu_fails(bench, monkeypatch):
-    monkeypatch.setattr(onnx_int8, "_runs", lambda enabled: False)
+    monkeypatch.setattr(onnx_qdq, "_runs", lambda enabled: False)
     with pytest.raises(CapabilityError, match="set the device to cpu") as raised:
-        bench.run(int8(), bench.request(config={"device": "cuda"}))
+        bench.run(ptq("int8"), bench.request(config={"device": "cuda"}))
     assert raised.value.code == "not_available"
 
 
@@ -276,11 +352,11 @@ def test_a_gpu_calibration_that_would_run_on_the_cpu_fails(bench, monkeypatch):
                     reason="needs onnxruntime-gpu")
 def test_a_calibration_on_the_gpu_gives_the_same_ranges(bench):
     try:
-        provider = onnx_int8.providers("cuda:0")
+        provider = onnx_qdq.providers("cuda:0")
     except CapabilityError as error:
         pytest.skip(str(error))
     assert provider == ["cuda:0", "cpu"]
-    result = bench.run(int8(include=[CONV]), bench.request(config={"device": "cuda:0"}))
+    result = bench.run(int8(CONV), bench.request(config={"device": "cuda:0"}))
     assert result["nodes"][0]["activations"]["image"] == pytest.approx(max(PEAKS), rel=1e-4)
 
 
@@ -299,8 +375,8 @@ def command(*args):
 
 def test_the_command_writes_an_export_the_next_command_takes(bench, tmp_path, capsys):
     output = tmp_path / "int8"
-    command("--exported", bench.export, "--samples", bench.samples, "--device", "cpu", "--method", "ptq_int8",
-            "--param", f'include=["{CONV}"]', "--output", output)
+    command("--exported", bench.export, "--samples", bench.samples, "--device", "cpu", "--param", "precision=fp16",
+            "--param", f'layers=[{{"match": ["{CONV}"], "precision": "int8"}}]', "--output", output)
     printed = json.loads(capsys.readouterr().out)                         # the result only: ModelOpt's log is on stderr
     assert printed == json.loads((output / "quantize.json").read_text())
     assert printed["exported"]["metadata"] == {"path": "export.json", "schema": "model-export-metadata"}
@@ -311,14 +387,15 @@ def test_the_command_writes_an_export_the_next_command_takes(bench, tmp_path, ca
         exported, model = staged_export(source, JobArtifacts(tmp_path / "in", tmp_path / "out"))
         assert model == "tiny" and len(exported["files"]) == 3
     with pytest.raises(SystemExit) as raised:
-        command("--exported", output, "--samples", bench.samples, "--device", "cpu", "--output", tmp_path / "again")
+        command("--exported", output, "--samples", bench.samples, "--device", "cpu", "--param", "precision=int8",
+                "--output", tmp_path / "again")
     assert raised.value.code == 2 and "quantized already" in capsys.readouterr().err
 
 
 def test_the_command_does_not_write_over_the_export_it_reads(bench, capsys):
     before = file_sha256(bench.export / "depth.onnx")
     with pytest.raises(SystemExit):
-        command("--exported", bench.export, "--method", "ptq_fp16", "--output", bench.export)
+        command("--exported", bench.export, "--output", bench.export)
     assert "choose another folder" in capsys.readouterr().err and file_sha256(bench.export / "depth.onnx") == before
 
 
@@ -327,6 +404,6 @@ def test_a_calibration_that_skips_samples_is_an_error(bench, monkeypatch):
         reader.read += 1
         return reader.get_first() if reader.read == 1 else None
 
-    monkeypatch.setattr(onnx_int8.SampleReader, "get_next", only_the_first)
+    monkeypatch.setattr(onnx_qdq.SampleReader, "get_next", only_the_first)
     with pytest.raises(KhaiError, match="read 2 of the 3 samples"):
-        bench.run(int8(include=[CONV]), bench.request())
+        bench.run(int8(CONV), bench.request())

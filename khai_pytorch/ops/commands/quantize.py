@@ -56,7 +56,6 @@ def quantize(argv: Sequence[str]) -> None:
             request = {"schema_version": SCHEMA_VERSION, "model": model, "exported": exported}
         else:
             request = _checkpoint_request(args, artifacts)
-        request.setdefault("precision", method.precision.value)
         if args.samples:
             request["samples"] = staged_samples(args.samples, artifacts)
         if args.graphs:
@@ -74,7 +73,9 @@ def _parser() -> argparse.ArgumentParser:
     """The options of ``khai-op quantize``."""
     parser = command_parser(
         Operation.QUANTIZE,
-        "Quantize the ONNX graphs of an export, or a checkpoint. INT8 is calibrated on --samples (an export) or "
+        "Quantize the ONNX graphs of an export, or a checkpoint, to FP16, INT8 or FP8 per layer: --param "
+        "precision=fp16 for every layer, --param layers='[{\"match\": [\"/head/*\"], \"precision\": \"int8\"}]' for "
+        "others. INT8 and FP8 are calibrated on --samples (an export) or "
         f"--calibration (a checkpoint). Writes {REPORT} into --output, with {EXPORT_FILE} and the graphs (what "
         f"khai-op compile --exported takes) or {QUANTIZED_CHECKPOINT} (what khai-op export --checkpoint takes).")
     given = parser.add_mutually_exclusive_group(required=True)

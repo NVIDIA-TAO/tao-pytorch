@@ -87,30 +87,36 @@ The experiment's `wandb` section (`WandBConfig`) turns tracking on:
 
 `export.json` is tao-core's `khai.export.v1` (`khai.core.cv.schema.export.ExportMetadata`), checked before it is written: per graph its typed inputs and outputs (dtype and shape from tracing, `batch` for the dynamic axis, a role such as `image` or `embedding`), the file's sha256 and size, its external data, the preprocessing of its inputs and the embedding spaces of its outputs; the sidecar files; `source` (the checkpoint's sha256); `quantization` (from a quantized checkpoint, else null); the producer's versions; `validation.onnx_checker`. A pack's `ExportSpec` names the graph (`name`), the tensor `roles`, the `preprocess` steps and the `embeddings`; the base fills in everything traced or hashed.
 
-A quantized checkpoint (`ops/methods/quantize/`, `ops/quantization.py`) is loaded by `ModelPack.load` on the pack's `build_architecture`, so `evaluate` scores the quantized model and `export` writes its quantizers as QuantizeLinear / DequantizeLinear nodes (INT8). ONNX Runtime matches the fake-quantized model only with graph optimizations off (`ORT_DISABLE_ALL`): its optimized CPU kernels run real INT8 arithmetic and differ. The layers without quantizers are cast to FP16 in the graph (the methods' `other_precision`, FP16 by default; the graph is then traced with opset 19 or later, the first with FP16 Q/DQ nodes); `evaluate` still runs them in FP32. The graph's inputs and outputs stay FP32.
+A quantized checkpoint (`ops/methods/quantize/`, `ops/quantization.py`) is loaded by `ModelPack.load` on the pack's `build_architecture`, so `evaluate` scores the quantized model and `export` writes its quantizers as QuantizeLinear / DequantizeLinear nodes (INT8 or FP8). ONNX Runtime matches the fake-quantized model only with graph optimizations off (`ORT_DISABLE_ALL`): its optimized CPU kernels run real INT8 arithmetic and differ. The layers without quantizers are cast to FP16 in the graph (unless the checkpoint was quantized with FP32 as its `precision`; the graph is then traced with opset 19 or later, the first with FP16 Q/DQ nodes); `evaluate` still runs them in FP32. The graph's inputs and outputs stay FP32.
 
 ## Quantize
 
-The `quantize` methods take a checkpoint (above) or an export, and give back the same kind of thing. For an export (`QuantizeRequest.exported`; `ops/methods/quantize/graphs.py`) the model's pack is not needed: the ONNX graphs are changed, keep their file names, inputs and outputs, and get a new `export.json` that names the export they were made from.
+`quantize.ptq` takes a checkpoint (above) or an export, and gives back the same kind of thing. For an export (`QuantizeRequest.exported`; `ops/methods/quantize/graphs.py`) the model's pack is not needed: the ONNX graphs are changed, keep their file names, inputs and outputs, and get a new `export.json` that names the export they were made from.
 
-| Method | On an export's graphs |
+Its params give every layer a precision: `precision` for the model, `layers` for exceptions by name. The last entry that matches a layer wins.
+
+| Wanted | Params |
 |---|---|
-| `ptq_int8` | INT8 Q/DQ nodes with ModelOpt, calibrated on `samples`; the other layers in `other_precision` |
-| `mixed_precision` | the same, the `keep_fp16` nodes left without Q/DQ nodes |
-| `ptq_fp16` | every layer in FP16; INT8 layers the graph already has stay INT8 |
+| FP16 | `{"precision": "fp16"}` (the default) |
+| INT8 (or FP8), the rest in FP16 | `{"precision": "int8"}` |
+| Some layers in INT8 (or FP8), the rest in FP16 | `{"precision": "fp16", "layers": [{"match": ["/cost_agg/post16_to_8/*"], "precision": "int8"}]}` |
+| INT8 but for the sensitive layers | `{"precision": "int8", "layers": [{"match": ["/head/*"], "precision": "fp16"}]}` |
+| One of those layers in FP32 | another entry: `{"match": ["/head/out/Conv"], "precision": "fp32"}` |
 
-- **Which layers.** `include`, `exclude`, `keep_fp16` and `keep_fp32` are `fnmatch` patterns of ONNX node names (module names for a checkpoint). `include` takes the convolutions, `Gemm` and `MatMul` among its matches; without it ModelOpt chooses. `exclude` wins. A pattern no node matches fails the Job.
-- **Calibration samples.** `samples` are the graph's input tensors as `.npy` files, already resized and normalized: what `run_engine` takes. Use data the accuracy is not measured on. Calibration runs on `config.device` (`cuda` by default) and fails rather than fall back to the CPU.
+- **Which layers.** `match` takes `fnmatch` patterns of ONNX node names (module names for a checkpoint); one that matches nothing fails the Job. An `int8` or `fp8` entry quantizes the convolutions, `Gemm` and `MatMul` among its matches; as `precision`, ModelOpt chooses. It leaves out convolutions with few channels (fewer than 16 for FP8) and, in FP8, transposed ones: a node given by its full name then fails the Job, one a pattern matches is logged.
+- **INT8 or FP8.** A model has one of the two. FP8 needs a GPU that has it (Hopper, Blackwell, Thor; not A100). FP8 is calibrated with `max`.
+- **Calibration samples.** `samples` are the graph's input tensors as `.npy` files, already resized and normalized: what `run_engine` takes. Use data the accuracy is not measured on. Calibration runs on `config.device` (`cuda` by default) and fails rather than fall back to the CPU. FP16 and FP32 take none.
 - **What it did.** The result's `nodes` lists every quantized node with the largest absolute value of its activations and its weight's channel axis; check them before building an engine.
-- **Limits.** `algorithm` is `max` or `entropy`, weights always have a scale per channel, and a graph with TensorRT plugin nodes cannot be calibrated: quantize it before the plugins are put in (`ptq_fp16` takes one). A plugin that does not support FP16 needs its nodes in `keep_fp32`.
+- **An export quantized already.** `precision: fp16` casts the layers of an INT8 or FP8 export that are still in FP32.
+- **Limits.** For an export, `algorithm` is `max` or `entropy`, weights always have a scale per channel, and a graph with TensorRT plugin nodes cannot be calibrated: quantize it before the plugins are put in (FP16 takes one). A plugin that does not support FP16 needs its nodes in `fp32`. A checkpoint with INT8 or FP8 layers has one precision for all the others: quantize its export for FP16 and FP32 together.
 
 As a command, in the image of the `model` stack:
 
 ```bash
-khai-op quantize --exported export/ --samples samples/ --method ptq_int8 \
-    --param 'include=["/cost_agg/post16_to_8/*"]' --output int8/      # samples/<sample>/<input>.npy
-khai-op quantize --exported export/ --method ptq_fp16 --output fp16/
-khai-op quantize --checkpoint model.pth --model siglip2-pas --calibration calibration/ --method ptq_int8 --output int8/
+khai-op quantize --exported export/ --output fp16/
+khai-op quantize --exported export/ --samples samples/ --output int8/ \
+    --param 'layers=[{"match": ["/cost_agg/post16_to_8/*"], "precision": "int8"}]'      # samples/<sample>/<input>.npy
+khai-op quantize --checkpoint model.pth --model siglip2-pas --calibration calibration/ --param precision=int8 --output int8/
 ```
 
 The first two write `export.json` and the graphs, which `khai-op compile --exported int8/` takes; the last writes `model.quantized.pth`. Each writes and prints `quantize.json`.
@@ -124,7 +130,7 @@ A pack implements `specs(model, target)`; `sidecars(model, directory, target)` a
 | `mgd`, `vision` | torch, `pytorch-lightning` 2.6 | training (every pack) |
 | `tracking` | `wandb` | `wandb.enable` |
 | `export` | `onnx`, `onnxruntime` | `export` |
-| `quantize` | `nvidia-modelopt` | `quantize.ptq_int8`, `quantize.mixed_precision`, loading INT8 checkpoints. For an export also `export`, and `onnxruntime-gpu` to calibrate on the GPU |
+| `quantize` | `nvidia-modelopt` | `quantize.ptq` with INT8 or FP8 layers, loading their checkpoints. For an export also `export`, and `onnxruntime-gpu` to calibrate on the GPU |
 
 The GPU image installs `models` (all of them). Imports stay lazy: `khai_pytorch.ops.lightning` modules import Lightning only when a pack trains.
 

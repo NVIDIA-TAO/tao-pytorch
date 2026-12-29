@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Exporter: a trained (or quantized) model -> deployable ONNX graphs and ``export.json``.
 
-The base owns the export path every model shares: the export device and an eval copy of the model (float32, or
-float16 for an FP16-quantized checkpoint), the output-directory rules (``export.onnx_file`` stays inside the operation
-output; nothing is overwritten), ``torch.onnx.export`` per graph (the experiment's opset; a dynamic batch dimension when
-``export.batch_size`` is -1; a model too large for one protobuf gets one ``<graph>.data`` external-data file),
+The base owns the export path every model shares: the export device and an eval copy of the model (float32; an
+FP16 checkpoint keeps the dtype of each layer), the output-directory rules (``export.onnx_file`` stays inside the
+operation output; nothing is overwritten), ``torch.onnx.export`` per graph (the experiment's opset; a dynamic batch
+dimension when ``export.batch_size`` is -1; a model too large for one protobuf gets one ``<graph>.data`` external-data file),
 ``onnx.checker`` on every graph, an atomic move of all files out of a temporary directory and ``export.json``.
 
 ``export.json`` is tao-core's ``khai.export.v1`` (``khai.core.cv.schema.export.ExportMetadata``), checked before it is
@@ -13,7 +13,8 @@ written: each graph's typed inputs and outputs (dtype and shape from tracing), f
 preprocessing of its inputs and the embedding spaces of its outputs (from the ``ExportSpec``), the sidecar files, the
 checkpoint's digest, the quantization of a quantized checkpoint (``ModelPack.quantization``) and the producer's
 versions. A quantized model exports its quantizers as QuantizeLinear / DequantizeLinear nodes; the other layers of an
-INT8 checkpoint made with ``other_precision`` fp16 are cast to FP16 in the graph, whose inputs and outputs stay as traced.
+INT8 or FP8 checkpoint are cast to FP16 in the graph (unless its ``default_precision`` is fp32), whose inputs and
+outputs stay as traced.
 
 Subclasses implement:
 
@@ -27,6 +28,7 @@ Settings come from the experiment's ``export`` section (``khai_pytorch.config.co
 without one the defaults below apply.
 """
 from collections.abc import Iterable, Mapping, Sequence
+from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import dataclass, field
 import hashlib
@@ -38,7 +40,7 @@ import tempfile
 from typing import Any
 
 from khai.core.cv.loading import load, optional_module
-from khai.core.cv.schema.export import EXPORT_FORMAT, EXPORT_SCHEMA, ExportMetadata, ImageInput, TensorRole
+from khai.core.cv.schema.export import EXPORT_FORMAT, EXPORT_SCHEMA, MIN_OPSET, ExportMetadata, ImageInput, TensorRole
 from khai.core.cv.schema.packs import OutputFile
 from khai.core.cv.validation import READ_CHUNK_BYTES
 from khai.core.cv.vocab import ErrorCode, Precision, QuantizedPrecision
@@ -46,6 +48,8 @@ from khai.core.errors import CapabilityError
 from khai.op.components.base import Component, UnsupportedOperation
 from khai.op.progress import Update
 from khai_pytorch.ops import onnx_graphs
+from khai_pytorch.ops.layer_precisions import LayerPrecisions
+from khai_pytorch.ops.quantization import standard_fp8_nodes
 
 EXPORT_METADATA = OutputFile.EXPORT_METADATA.value
 DEFAULTS = {"onnx_file": None, "on_cpu": False, "gpu_id": 0, "opset_version": 17, "batch_size": -1, "verbose": False,
@@ -109,22 +113,25 @@ class Exporter(Component):
         return load("torch").device("cpu" if options["on_cpu"] else f"cuda:{options['gpu_id']}")
 
     def dtype(self) -> Any:
-        """The traced weights' dtype: float16 for an FP16-quantized checkpoint, else float32."""
-        torch = load("torch")
+        """The traced weights' dtype: float32, or None for an FP16 checkpoint, whose layers keep the one they have."""
         quantization = self.pack.quantization or {}
-        return torch.float16 if quantization.get("precision") == QuantizedPrecision.FP16 else torch.float32
+        return None if quantization.get("precision") == QuantizedPrecision.FP16 else load("torch").float32
 
     def casts_graphs(self) -> bool:
-        """Whether the graphs' layers without Q/DQ nodes are cast to FP16 (an INT8 checkpoint's ``other_precision``)."""
+        """Whether the graphs' layers without Q/DQ nodes are cast to FP16. KHAI 0.2 and earlier recorded no
+        ``default_precision`` and left them in FP32.
+        """
         quantization = self.pack.quantization or {}
-        return bool(quantization.get("explicit")) and quantization.get("other_precision") == Precision.FP16
+        return bool(quantization.get("explicit") and quantization.get("default_precision")
+                    and LayerPrecisions.recorded(quantization).rest == Precision.FP16)
 
     def opset(self) -> int:
-        """The opset the graphs are traced with: ``export.opset_version``, or the first one that has FP16 Q/DQ nodes
-        when the graphs need them.
+        """The opset the graphs are traced with: ``export.opset_version``, or the first one that has the Q/DQ nodes the
+        graphs need (FP8 ones, or ones with FP16 scales).
         """
         configured = self.options()["opset_version"]
-        return max(configured, onnx_graphs.HALF_QDQ_OPSET) if self.casts_graphs() else configured
+        needed = MIN_OPSET.get((self.pack.quantization or {}).get("precision"), configured)
+        return max(configured, needed, onnx_graphs.HALF_QDQ_OPSET if self.casts_graphs() else configured)
 
     def prepare(self, model: Any) -> Any:
         """The module to trace: an eval copy of the model on the export device in the export dtype (``dtype``)."""
@@ -198,7 +205,8 @@ class Exporter(Component):
         self.progress.tick(_export_update(spec.filename))
         path = directory / spec.filename
         before = set(directory.iterdir())
-        with torch.no_grad():
+        fp8 = (self.pack.quantization or {}).get("precision") == QuantizedPrecision.FP8
+        with torch.no_grad(), standard_fp8_nodes() if fp8 else nullcontext():
             # a str path: torch writes a graph over the 2 GiB protobuf limit as external data only to a file name
             torch.onnx.export(spec.module, spec.inputs, str(path), input_names=list(spec.input_names),
                               output_names=list(spec.output_names), dynamic_axes=spec.dynamic_axes() if dynamic else None,
