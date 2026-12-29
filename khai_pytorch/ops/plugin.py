@@ -37,12 +37,13 @@ def _components(job):
 
 
 def _commands(tables: Registries):
-    """The pack script commands ``khai-op`` offers: ``inference`` plus every flow the active stacks
-    registered but ``predict`` — read from the tables, so another stack's flows on a pack count too."""
+    """The commands ``khai-op`` offers: the pack scripts (``inference`` plus every flow the active stacks
+    registered but ``predict`` — read from the tables, so another stack's flows on a pack count too) and
+    the ops of ``khai_pytorch.ops.commands``."""
     script_main = load("khai_pytorch.ops.scripts:script_main")
     names = [INFERENCE_SCRIPT, *(operation.value for operation in tables.flows
                                  if operation != Operation.PREDICT)]
-    return {name: partial(script_main, name) for name in names}
+    return {**{name: partial(script_main, name) for name in names}, **load("khai_pytorch.ops.commands:COMMANDS")}
 
 
 def _register(tables: Registries) -> None:

@@ -19,6 +19,9 @@ ops:
     inputs: [schema_version, model, pack, config, checkpoint, precision, calibration, calibration_role]
     outputs: [checkpoint]
     # ptq_fp16 / ptq_int8 run (ModelOpt); mixed_precision runs when given keep_fp16; qkd is a registered skeleton.
+    # The worker reads khai.core's QuantizeRequest (model, pack, config, checkpoint, precision, calibration,
+    # calibration_role; or, for an export's ONNX graphs, exported, graphs and samples): the step builder still sends
+    # the older keys above until the fit ladder is built. Also a command: khai-op quantize --exported ... --output ...
     methods: [mixed_precision, ptq_fp16, ptq_int8, qkd]
   - name: export
     summary: Export a checkpoint (quantized or not) as ONNX graphs with export.json (khai.export.v1).

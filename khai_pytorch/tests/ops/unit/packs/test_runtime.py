@@ -233,13 +233,13 @@ class DatasetIndexTests(unittest.TestCase):
 class ScriptCommandTests(unittest.TestCase):
     """The pack script commands the model stack offers ``khai-op`` (its ``Registries.commands`` provider)."""
 
-    def test_the_command_names_are_inference_plus_every_flow_but_predict(self):
+    def test_the_command_names_are_inference_every_flow_but_predict_and_the_ops(self):
         tables = plugins.registries()
         commands = {}
         for provider in tables.commands:
             commands.update(provider(tables))
-        self.assertEqual(set(commands), {INFERENCE_SCRIPT, *(op.value for op in tables.flows
-                                                            if op != Operation.PREDICT)})
+        self.assertEqual(set(commands), {INFERENCE_SCRIPT, Operation.QUANTIZE.value,
+                                         *(op.value for op in tables.flows if op != Operation.PREDICT)})
         self.assertLessEqual({"inference", "evaluate", "train", "infer", "export"}, set(commands))
         run = commands["export"]
         self.assertIs(run.func, scripts.script_main)

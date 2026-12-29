@@ -12,7 +12,8 @@ output; nothing is overwritten), ``torch.onnx.export`` per graph (the experiment
 written: each graph's typed inputs and outputs (dtype and shape from tracing), file digests, external data, the
 preprocessing of its inputs and the embedding spaces of its outputs (from the ``ExportSpec``), the sidecar files, the
 checkpoint's digest, the quantization of a quantized checkpoint (``ModelPack.quantization``) and the producer's
-versions. A quantized model exports its quantizers as QuantizeLinear / DequantizeLinear nodes.
+versions. A quantized model exports its quantizers as QuantizeLinear / DequantizeLinear nodes; the other layers of an
+INT8 checkpoint made with ``other_precision`` fp16 are cast to FP16 in the graph, whose inputs and outputs stay as traced.
 
 Subclasses implement:
 
@@ -40,10 +41,11 @@ from khai.core.cv.loading import load, optional_module
 from khai.core.cv.schema.export import EXPORT_FORMAT, EXPORT_SCHEMA, ExportMetadata, ImageInput, TensorRole
 from khai.core.cv.schema.packs import OutputFile
 from khai.core.cv.validation import READ_CHUNK_BYTES
-from khai.core.cv.vocab import ErrorCode, QuantizedPrecision
+from khai.core.cv.vocab import ErrorCode, Precision, QuantizedPrecision
 from khai.core.errors import CapabilityError
 from khai.op.components.base import Component, UnsupportedOperation
 from khai.op.progress import Update
+from khai_pytorch.ops import onnx_graphs
 
 EXPORT_METADATA = OutputFile.EXPORT_METADATA.value
 DEFAULTS = {"onnx_file": None, "on_cpu": False, "gpu_id": 0, "opset_version": 17, "batch_size": -1, "verbose": False,
@@ -51,7 +53,7 @@ DEFAULTS = {"onnx_file": None, "on_cpu": False, "gpu_id": 0, "opset_version": 17
 BATCH_DIMENSION = "batch"
 BATCH_AXIS = {0: BATCH_DIMENSION}
 PRODUCER = "khai-pytorch"
-EXTERNAL_DATA_SUFFIX = ".data"
+EXTERNAL_DATA_SUFFIX = onnx_graphs.EXTERNAL_DATA_SUFFIX
 LIBRARIES = ("torch", "onnx", "nvidia-modelopt")
 UNKNOWN_VERSION = "unknown"
 TEXT_PREPROCESS = "text"
@@ -111,6 +113,18 @@ class Exporter(Component):
         torch = load("torch")
         quantization = self.pack.quantization or {}
         return torch.float16 if quantization.get("precision") == QuantizedPrecision.FP16 else torch.float32
+
+    def casts_graphs(self) -> bool:
+        """Whether the graphs' layers without Q/DQ nodes are cast to FP16 (an INT8 checkpoint's ``other_precision``)."""
+        quantization = self.pack.quantization or {}
+        return bool(quantization.get("explicit")) and quantization.get("other_precision") == Precision.FP16
+
+    def opset(self) -> int:
+        """The opset the graphs are traced with: ``export.opset_version``, or the first one that has FP16 Q/DQ nodes
+        when the graphs need them.
+        """
+        configured = self.options()["opset_version"]
+        return max(configured, onnx_graphs.HALF_QDQ_OPSET) if self.casts_graphs() else configured
 
     def prepare(self, model: Any) -> Any:
         """The module to trace: an eval copy of the model on the export device in the export dtype (``dtype``)."""
@@ -188,9 +202,11 @@ class Exporter(Component):
             # a str path: torch writes a graph over the 2 GiB protobuf limit as external data only to a file name
             torch.onnx.export(spec.module, spec.inputs, str(path), input_names=list(spec.input_names),
                               output_names=list(spec.output_names), dynamic_axes=spec.dynamic_axes() if dynamic else None,
-                              opset_version=options["opset_version"], dynamo=False, verbose=options["verbose"])
+                              opset_version=self.opset(), dynamo=False, verbose=options["verbose"])
             outputs = spec.module(*spec.inputs)
         external = _single_external_data(path, set(directory.iterdir()) - before - {path})
+        if self.casts_graphs():
+            external = onnx_graphs.save(onnx_graphs.cast_fp16(onnx.load(str(path)), directory), path)
         onnx.checker.check_model(str(path))
         outputs = outputs if isinstance(outputs, (tuple, list)) else (outputs,)
         axes = spec.dynamic_axes() if dynamic else {}
@@ -208,7 +224,7 @@ class Exporter(Component):
         source = _sha256(Path(self.pack.checkpoint))
         quantization = self.pack.quantization
         document = {"schema": EXPORT_SCHEMA, "model": self.model_id, "format": EXPORT_FORMAT,
-                    "opset_version": options["opset_version"], "batch_size": options["batch_size"], "source": source,
+                    "opset_version": self.opset(), "batch_size": options["batch_size"], "source": source,
                     "producer": {"package": PRODUCER, "version": _version(PRODUCER), "libraries": _libraries()},
                     "graphs": graphs, "sidecars": sidecars,
                     "quantization": {**quantization, "checkpoint": source} if quantization else None,

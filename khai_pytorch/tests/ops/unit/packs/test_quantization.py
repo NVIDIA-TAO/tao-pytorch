@@ -16,7 +16,8 @@ from khai.core.cv.defaults import method_params
 from khai.core.cv.schema.components import Exported, Quantized
 from khai.core.cv.schema.export import ExportMetadata, parse_export_metadata
 from khai.core.cv.vocab import ArtifactSchema, Module, Operation
-from khai.core.errors import CapabilityError
+from khai.core.errors import CapabilityError, ValidationError
+from khai.op import cli
 from khai.op.datasets import DatasetKind
 from khai.op.jobs.jobs import JobArtifacts, JobContext, bind
 from khai_data_services.ops.services import snapshot_dataset
@@ -32,7 +33,8 @@ from siglip2_support import single_thread, staged_model  # noqa: F401
 mtq = pytest.importorskip("modelopt.torch.quantization")
 extensions = pytest.importorskip("modelopt.torch.quantization.extensions")
 
-INT8 = {"calibration_samples": 4, "algorithm": "max", "exclude": [], "per_channel_weights": True}
+INT8 = {"calibration_samples": 4, "algorithm": "max", "include": [], "exclude": [], "per_channel_weights": True,
+        "other_precision": "fp16", "keep_fp32": []}
 FORMAT = "retrieval.identities"
 
 
@@ -93,6 +95,36 @@ def test_the_int8_config_follows_the_calibration_algorithm(params, input_cfg, al
     assert entries["*weight_quantizer"]["axis"] == 0
     assert entries["*text_model*.*"] == {"enable": False}
     assert quant_config({**INT8, "per_channel_weights": False}, [])["quant_cfg"]["*weight_quantizer"]["axis"] is None
+
+
+class Upsampler(torch.nn.Module):
+    """A convolution and a transposed one, whose channel counts tell their weight axes apart."""
+
+    def __init__(self):
+        super().__init__()
+        self.down, self.up = torch.nn.Conv2d(3, 4, 3), torch.nn.ConvTranspose2d(4, 6, 2)
+
+    def forward(self, inputs):
+        return self.up(self.down(inputs))
+
+
+def test_a_transposed_convolution_has_a_scale_per_output_channel():
+    model, inputs = Upsampler(), torch.randn(1, 3, 8, 8)
+    mtq.quantize(model, quant_config(INT8, []), lambda module: module(inputs))
+    assert model.down.weight_quantizer.amax.flatten().shape == (4,)
+    assert model.up.weight_quantizer.amax.shape == (1, 6, 1, 1)
+
+
+def test_include_quantizes_only_its_modules_and_exclude_wins():
+    inputs = torch.randn(1, 3, 8, 8)
+
+    def enabled(include, exclude=()):
+        model = Upsampler()
+        mtq.quantize(model, quant_config({**INT8, "include": include}, exclude), lambda module: module(inputs))
+        return {name for name, module in model.named_modules() if name.endswith("_quantizer") and module.is_enabled}
+
+    assert enabled(["up"]) == {"up.input_quantizer", "up.weight_quantizer"}
+    assert enabled(["*"], ["up"]) == {"down.input_quantizer", "down.weight_quantizer"}
 
 
 @pytest.mark.parametrize("algorithm", ["entropy", "percentile", "mse"])
@@ -211,6 +243,11 @@ def test_int8_quantizes_the_image_tower_and_exports_qdq_graphs_with_their_metada
     operators = {name: {node.op_type for node in onnx.load(str(path)).graph.node} for name, path in
                  (("vision", vision), ("text", text))}
     assert "QuantizeLinear" in operators["vision"] and "QuantizeLinear" not in operators["text"]
+    # the layers without Q/DQ nodes run in FP16 (other_precision), in the text graph too
+    assert document.quantization.other_precision == "fp16" and document.opset_version == 19
+    for path in (vision, text):
+        weights = {tensor.data_type for tensor in onnx.load(str(path)).graph.initializer if tensor.dims}
+        assert onnx.TensorProto.FLOAT16 in weights and onnx.TensorProto.FLOAT not in weights
     options = onnxruntime.SessionOptions()
     options.graph_optimization_level = onnxruntime.GraphOptimizationLevel.ORT_DISABLE_ALL   # Q/DQ as float math
     session = onnxruntime.InferenceSession(str(vision), options, providers=["CPUExecutionProvider"])
@@ -222,6 +259,17 @@ def test_int8_quantizes_the_image_tower_and_exports_qdq_graphs_with_their_metada
         expected = exporter.model.encode_image({"pixel_values": (pixels.float() * processor.rescale_factor - mean) / std})
     cosine = torch.nn.functional.cosine_similarity(torch.from_numpy(actual), expected)
     assert (cosine > 0.99).all()
+
+
+@pytest.mark.parametrize("staged_model", ["fixed"], indirect=True)
+def test_the_quantize_command_takes_a_checkpoint_and_a_calibration_folder(job, tmp_path, capsys):
+    (tmp_path / "config.json").write_text(json.dumps(job.config))
+    cli.main(["quantize", "--checkpoint", str(job.staged.checkpoint), "--model", "siglip2-pas", "--config",
+              str(tmp_path / "config.json"), "--calibration", str(job.root / "calibration-source"), "--method", "ptq_int8",
+              "--param", "calibration_samples=4", "--output", str(tmp_path / "out")])
+    result = json.loads(capsys.readouterr().out)
+    assert result["checkpoint"]["path"] == "model.quantized.pth" and result["calibration"]["samples"] == 4
+    assert quantization.read(tmp_path / "out/model.quantized.pth").quantization["other_precision"] == "fp16"
 
 
 @pytest.mark.parametrize("staged_model", ["fixed"], indirect=True)
@@ -245,6 +293,10 @@ def test_quantize_rejects_another_precision_a_quantized_input_and_missing_layers
     result = PtqFp16({"keep_fp32": []}).run(job.request("fp16"), job.context())
     with pytest.raises(ValueError, match="already quantized"):
         PtqInt8(INT8).run({**job.request("int8"), "checkpoint": result["checkpoint"]}, job.context())
+    with pytest.raises(ValidationError, match="No module of the model matches include 'typo'"):
+        PtqInt8({**INT8, "include": ["typo"]}).run(job.request("int8"), job.context())
+    with pytest.raises(ValidationError, match="keep_fp32 names ONNX nodes"):
+        PtqInt8({**INT8, "keep_fp32": ["head"]}).run(job.request("int8"), job.context())
     with pytest.raises(CapabilityError, match="give keep_fp16"):
         MixedPrecision({**INT8, "keep_fp16": [], "sensitive_layers": 2}).run(job.request("int8"), job.context())
 
