@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 """The model stack's plug-in: predict/evaluate/train/infer/export flows, the method-backed components (distill,
-quantize, measure, and generate: the synthetic method, ``zimage_t2i_v2``, which needs torch for its person detector),
+quantize, edit_graph, measure, and generate: the synthetic method, ``zimage_t2i_v2``, which needs torch for its person detector),
 the pack script commands and the built-in packs under ``models``, with the configurations of those that khai does
 not have itself (``CONFIG``). ``khai-op describe`` tells a host about every one of them."""
 
@@ -25,6 +25,7 @@ PACK_BACKED = {
     ComponentId.DISTILLER: (ComponentKind.DISTILLER, Module.DISTILL),
     ComponentId.STUDENT_EVALUATOR: (ComponentKind.STUDENT_EVALUATOR, Module.MEASURE),
     ComponentId.QUANTIZER: (ComponentKind.QUANTIZER, Module.QUANTIZE),
+    ComponentId.GRAPH_EDITOR: (ComponentKind.GRAPH_EDITOR, Module.EDIT_GRAPH),
     ComponentId.GENERATOR: (ComponentKind.GENERATOR, Module.SYNTHETIC),   # packless: the round's synthetic rows
 }
 
@@ -65,8 +66,8 @@ BACKBONES = _ROOT / "models" / "backbones"
 PLUGIN = StackPlugin(
     name="model",
     operations=frozenset({Operation.PREDICT, Operation.EVALUATE, Operation.TRAIN, Operation.INFER,
-                          Operation.EXPORT, Operation.DISTILL, Operation.QUANTIZE, Operation.MEASURE,
-                          Operation.GENERATE}),
+                          Operation.EXPORT, Operation.DISTILL, Operation.QUANTIZE, Operation.EDIT_GRAPH,
+                          Operation.MEASURE, Operation.GENERATE}),
     packs_root=_ROOT / "models",
     packs_package="khai_pytorch.ops.models",
     config=CONFIG,

@@ -6,7 +6,6 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from khai.core.cv.schema.export import parse_export_metadata
 from khai.core.cv.schema.packs import OutputFile
 from khai.core.cv.vocab import ArtifactSchema, ErrorCode, Module, Operation, Role
 from khai.core.errors import ValidationError
@@ -30,6 +29,8 @@ from khai.op.documents import SCHEMA_VERSION
 from khai.op.jobs import JobArtifacts, JobContext
 from khai.op.jobs.jobs import pack_directory
 from khai.op.loader import load_manifest
+
+from khai_pytorch.ops.commands.exports import check_output, without_uri, written_export
 
 QUANTIZED_CHECKPOINT = OutputFile.QUANTIZED_CHECKPOINT.value
 REPORT = "quantize.json"
@@ -63,7 +64,7 @@ def quantize(argv: Sequence[str]) -> None:
         if args.config or args.device:
             config = read_json(args.config, "--config") if args.config else request.get("config") or {}
             request["config"] = {**config, **({"device": args.device} if args.device else {})}
-        _check_output(args)
+        check_output(args)
         return _written(method.run(request, context), args.output, artifacts)
 
     execute(run, args.output, REPORT)
@@ -124,29 +125,11 @@ def _dataset(folder: Path, data_format: str, artifacts: JobArtifacts) -> dict[st
                                "manifest": layout.manifest, "files": files}, ArtifactSchema.DATASET)
 
 
-def _check_output(args: argparse.Namespace) -> None:
-    """``--output`` is not the folder of the export: the new files would take the place of its own."""
-    if args.exported is None:
-        return
-    folder = args.exported if args.exported.is_dir() else args.exported.parent
-    if (folder / EXPORT_FILE).exists() and args.output.resolve() == folder.resolve():
-        raise ValidationError(ErrorCode.INVALID_ARGUMENTS.value,
-                              f"--output {args.output} is the export itself; choose another folder")
-
-
 def _written(result: Mapping[str, Any], output: Path, artifacts: JobArtifacts) -> dict[str, Any]:
     """The files of a ``Quantized`` written into ``output`` (an export's under their paths in ``export.json``); the
-    ``Quantized`` naming them there. Its source keeps no URI: that was the staged copy, gone when the command ends.
+    ``Quantized`` naming them there.
     """
-    source = {key: value for key, value in result["provenance"]["source"].items() if key != "uri"}
-    result = {**result, "provenance": {**result["provenance"], "source": source}}
+    result = without_uri(result)
     if result.get("checkpoint"):
         return {**result, "checkpoint": written(result["checkpoint"], output, QUANTIZED_CHECKPOINT, artifacts)}
-    exported = result["exported"]
-    references = {reference["sha256"]: reference for reference in exported["files"]}
-    metadata = parse_export_metadata(artifacts.read_json(exported["metadata"]))
-    entries = [entry for graph in metadata.graphs for entry in (graph.file, *graph.external_data)]
-    files = [written(references[entry.sha256], output, entry.path, artifacts)
-             for entry in (*entries, *metadata.sidecars)]
-    return {**result, "exported": {**exported, "files": files,
-                                   "metadata": written(exported["metadata"], output, EXPORT_FILE, artifacts)}}
+    return {**result, "exported": written_export(result["exported"], output, artifacts)}

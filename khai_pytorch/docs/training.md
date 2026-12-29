@@ -121,6 +121,33 @@ khai-op quantize --checkpoint model.pth --model siglip2-pas --calibration calibr
 
 The first two write `export.json` and the graphs, which `khai-op compile --exported int8/` takes; the last writes `model.quantized.pth`. Each writes and prints `quantize.json`.
 
+## Edit graphs
+
+`edit_graph.python` (`GraphEditRequest`; `ops/methods/edit_graph/`) runs a Python script on the ONNX graphs of an export and gives back the export with the changed graphs and a new `export.json`. It is how a TensorRT plugin's node gets into a graph, and any other rewrite (padding, another activation, a resize in front).
+
+```python
+# rewrite.py: `rewrite` gets the loaded onnx.ModelProto; return a model, or change it in place
+from onnx import helper
+
+def rewrite(model, name="FastRelu"):
+    [relu] = [node for node in model.graph.node if node.op_type == "Relu"]      # fails when the block is not there
+    model.graph.node.remove(relu)
+    model.graph.node.append(helper.make_node(name, relu.input, relu.output, "fast_relu", domain="trt.plugins"))
+```
+
+```bash
+khai-op edit_graph --exported fp16/ --script rewrite.py --argument name=FastRelu --output edited/
+khai-op compile --exported edited/ --plugins plugin/libplugins.so --output engine/
+```
+
+- **Order.** `export`, then `quantize`, then `edit_graph`: ONNX Runtime cannot calibrate a graph with plugin nodes. A script that runs on an FP16 graph meets its casts.
+- **What the script need not do.** Sort the nodes, remove the ones left without use and their weights, or declare the plugins' operator set. The op also checks the graph with `onnx.checker`; a script that changes nothing fails.
+- **Inputs and outputs** stay the same (names, types, shapes) unless `new_interface` (`--new-interface`) is set; `export.json` then gets the new ones, with the image size of its preprocessing.
+- **Finding a block.** Assert what the script expects before it changes anything, and find blocks by what they are connected to: names differ between exporters (KHAI's start with `/model/`).
+- **Checking the numbers.** With `samples` (`--samples`, the files `quantize` takes) every graph runs before and after, and the result has the largest and mean difference of each output; on the CPU, or `config.device`. A graph with plugin nodes cannot run there: compare the engines' outputs (`run_engine`).
+- **What it did.** `graphs` has the number of nodes and operators before and after and the `plugin_nodes`, whose libraries `compile` needs; `edits` in `export.json` names every script by digest, with its arguments and the export it changed. What the script printed is `edit.log`.
+- **The script's process** has the container's Python packages, none of the Job's environment variables (no credentials) and `timeout_s` (600) for each graph. It is not a sandbox: the container bounds what it can do.
+
 A pack implements `specs(model, target)`; `sidecars(model, directory, target)` adds deployment files (SigLIP2: `model_processor/`, `model_config.json`). TensorRT engines stay with `_deploy/methods/compile` (and SigLIP2's standalone `gen_trt_engine`).
 
 ## Dependencies
@@ -129,7 +156,7 @@ A pack implements `specs(model, target)`; `sidecars(model, directory, target)` a
 |---|---|---|
 | `mgd`, `vision` | torch, `pytorch-lightning` 2.6 | training (every pack) |
 | `tracking` | `wandb` | `wandb.enable` |
-| `export` | `onnx`, `onnxruntime` | `export` |
+| `export` | `onnx`, `onnxruntime` | `export`, `edit_graph` |
 | `quantize` | `nvidia-modelopt` | `quantize.ptq` with INT8 or FP8 layers, loading their checkpoints. For an export also `export`, and `onnxruntime-gpu` to calibrate on the GPU |
 
 The GPU image installs `models` (all of them). Imports stay lazy: `khai_pytorch.ops.lightning` modules import Lightning only when a pack trains.

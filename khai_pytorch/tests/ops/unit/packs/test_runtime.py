@@ -238,7 +238,7 @@ class ScriptCommandTests(unittest.TestCase):
         commands = {}
         for provider in tables.commands:
             commands.update(provider(tables))
-        self.assertEqual(set(commands), {INFERENCE_SCRIPT, Operation.QUANTIZE.value,
+        self.assertEqual(set(commands), {INFERENCE_SCRIPT, Operation.QUANTIZE.value, Operation.EDIT_GRAPH.value,
                                          *(op.value for op in tables.flows if op != Operation.PREDICT)})
         self.assertLessEqual({"inference", "evaluate", "train", "infer", "export"}, set(commands))
         run = commands["export"]

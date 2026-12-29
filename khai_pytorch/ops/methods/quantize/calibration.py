@@ -5,9 +5,6 @@ from collections.abc import Iterable, Mapping
 import random
 from typing import Any
 
-from khai.core.cv.vocab import ErrorCode
-from khai.core.errors import ValidationError
-
 TOOL = "modelopt"
 
 
@@ -25,9 +22,4 @@ def algorithm_options(params: Mapping[str, Any]) -> dict[str, Any]:
             **{key: params[key] for key in ("percentile", "alpha", "seed") if params.get(key) is not None}}
 
 
-def invalid(message: str) -> ValidationError:
-    """The error of a request or param the method does not take."""
-    return ValidationError(ErrorCode.INVALID_ARGUMENTS.value, message)
-
-
-__all__ = ["TOOL", "algorithm_options", "invalid", "picked"]
+__all__ = ["TOOL", "algorithm_options", "picked"]

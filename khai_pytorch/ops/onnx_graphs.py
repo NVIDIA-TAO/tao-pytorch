@@ -32,10 +32,10 @@ def opset(model: Any) -> int:
     return max(entry.version for entry in model.opset_import if entry.domain in STANDARD_DOMAINS)
 
 
-def plugin_nodes(model: Any) -> list[str]:
+def plugin_nodes(model: Any) -> list[Any]:
     """The nodes of ``model`` that are not standard ONNX operators (they need a TensorRT plugin library)."""
     known = load("onnx.defs:has")
-    return [node.name for node in model.graph.node
+    return [node for node in model.graph.node
             if node.domain not in STANDARD_DOMAINS or not known(node.op_type, node.domain)]
 
 
@@ -108,7 +108,7 @@ def cast_fp16(model: Any, directory: Path, precisions: LayerPrecisions | None = 
             file.unlink()
     else:
         converted = convert(model, keep_io_types=True, node_block_list=kept)
-    _sort(converted.graph)
+    sort(converted.graph)
     return converted
 
 
@@ -130,7 +130,7 @@ def _fp32_nodes(model: Any, precisions: LayerPrecisions) -> list[str]:
     return [name for name, kept in feeds_fp32.items() if kept]
 
 
-def _sort(graph: Any) -> None:
+def sort(graph: Any) -> None:
     """Put the nodes of ``graph`` in topological order, keeping their order where it already is one (the converter
     appends the casts it adds). A subgraph's use of an outer tensor counts as its node's.
     """
@@ -156,6 +156,23 @@ def _sort(graph: Any) -> None:
     copies = [type(node).FromString(node.SerializeToString()) for node in ordered]
     del graph.node[:]
     graph.node.extend(copies)
+
+
+def prune(model: Any) -> None:
+    """Remove from ``model``, whose nodes are sorted, the nodes no output needs, the weights no node reads and the
+    shapes recorded for its inner tensors, which a change may have made wrong (a reader infers them again).
+    """
+    graph = model.graph
+    needed, kept = {value.name for value in graph.output}, []
+    for node in reversed(graph.node):
+        if needed.intersection(node.output):
+            kept.append(type(node).FromString(node.SerializeToString()))
+            needed |= _used(node)
+    weights = [type(tensor).FromString(tensor.SerializeToString()) for tensor in graph.initializer
+               if tensor.name in needed]
+    del graph.node[:], graph.initializer[:], graph.value_info[:]
+    graph.node.extend(reversed(kept))
+    graph.initializer.extend(weights)
 
 
 def _used(node: Any) -> set[str]:
@@ -227,4 +244,4 @@ def _constant(tensor: str, producers: Mapping[str, Any], constants: Mapping[str,
 
 
 __all__ = ["CONSTANT", "FP8_PEAK", "HALF_QDQ_OPSET", "INT8_PEAK", "QDQ", "cast_fp16", "check_patterns", "has_qdq",
-           "opset", "plugin_nodes", "quantized_names", "quantized_nodes", "save"]
+           "opset", "plugin_nodes", "prune", "quantized_names", "quantized_nodes", "save", "sort"]

@@ -111,8 +111,9 @@ def quantize(source: Path, target: Path, samples: Sequence[Mapping[str, Path]], 
     model = onnx.load(str(source), load_external_data=False)
     plugins = onnx_graphs.plugin_nodes(model)
     if plugins:
+        names = ", ".join(node.name for node in plugins)
         raise ValidationError(ErrorCode.INVALID_ARGUMENTS.value,
-                              f"The graph has plugin nodes ONNX Runtime cannot calibrate ({', '.join(plugins)}): "
+                              f"The graph has plugin nodes ONNX Runtime cannot calibrate ({names}): "
                               "quantize it before the plugins are put in")
     included = asked(model, precisions) if precisions.selective else []
     excluded = [] if included else [node.name for node in model.graph.node
