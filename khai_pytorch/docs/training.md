@@ -15,7 +15,7 @@ Every operation is one Job: `khai-op run --job job.json --inputs DIR --outputs D
 
 `manifest.json` lists every output with its sha256 and schema: `model-checkpoint` (`model.pth`), `model-training-state` (`resume.ckpt`), `model-onnx` (`*.onnx`), `model-onnx-data` (`*.onnx.data`), `experiment-tracking` (`tracking/`), `json.v1`.
 
-The same flows run without a container: `khai-op train|evaluate|infer|export (--pack DIR | --model ID) ...` (`export` reads no data).
+The same flows run without a container: `khai-op train|evaluate|infer|export (--pack DIR | --model ID) ...` (`export` reads no data). `khai-op evaluate --outputs RUN --task ID ...` is another form: it scores the outputs an engine run kept (`khai-op run_engine`) with the same scorer, without a pack, and judges them against `--reference` by `--gate METRIC=MAX_WORSE`.
 
 **Synthetic rows.** A DEFT `train` request may also name `generated`: the synthetic sets the plan's `generate` steps made so far (khai's `GenerateResult`s). `TrainOp` adds their rows after the selection's (or the `training` snapshot's), moves their images beside the training data's (files, not links: training refuses an image that resolves outside its images folder; an image several captioned rows share moves once), and refuses a set that repeats a sample or an image of the training data, the validation set or another set; `trained_sample_ids` lists the synthetic ids too.
 

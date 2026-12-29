@@ -47,7 +47,12 @@ khai-op edit_graph --exported plugins/ --script pad_volume.py --output edited/
 khai-op build_plugin --sources ffs_gwc_plugin.cu ffs_upsample_add_plugin.cu --output plugin/
 khai-op compile --exported edited/ --plugins plugin/libplugins.so --param optimization_level=5 --output engine/
 khai-op measure --compiled engine/ --output measure/
-khai-op run_engine --compiled engine/ --samples scenes/ --output run/              # score against the ground truth
+khai-op run_engine --compiled engine/ --samples scenes/ --output run/
+
+# score the disparities as `evaluate` scores a checkpoint, and judge them against a reference: another run, or the
+# checkpoint's evaluation. The gate is any metric of the task; without --gate it is bad_2px=0.002 (0.2 points)
+khai-op evaluate --outputs run/ --task depth.stereo.v1 --data rows.jsonl --images images/ --reference eval/ \
+  --gate bad_2px=0.002 --gate epe=0.01 --output score/
 ```
 
 The scripts and the plugin sources are not part of this repository; `edit_graph` takes any script with a `rewrite`
@@ -62,7 +67,8 @@ function ([Edit graphs](../../../docs/training.md#edit-graphs)). These two do th
 Find the nodes by what they are connected to or by name, not by their order, which `quantize` changes.
 
 Measured with the GPU at 1575 MHz and TensorRT 10.16 (`tensorrt:26.03-py3`), both scripts applied; the accuracy is on
-14 Middlebury 2021 scenes:
+14 Middlebury 2021 scenes, as the mean of the scenes (`evaluate` weighs every pixel alike: 0.3965 px and 2.15 % for the
+engine with four layers in INT8):
 
 | Engine | Latency | EPE | Pixels over 2 px |
 |---|---|---|---|

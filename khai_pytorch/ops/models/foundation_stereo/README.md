@@ -12,7 +12,8 @@ it shares this implementation. Adapted from NVIDIA TAO PyTorch `cv/depth_net`.
 - A row has `file_name` (the left image), `right_file_name`, and for scoring `target` (ground-truth disparity in
   pixels, inline or `{"path": ...}` to a `.npy`/image raster) with an optional binary `valid_mask`.
 - The prediction is `{"disparity": float array (H, W)}` in pixels of the left image. The shared scorer in
-  `khai/op/tasks/depth/stereo/evaluation.py` computes `epe`, `d1`, `bad_1px` and `bad_3px` over the valid pixels.
+  `khai/op/tasks/depth/stereo/evaluation.py` computes `epe`, `d1`, `bad_1px`, `bad_2px` and `bad_3px` over the valid
+  pixels.
 
 ## Layout
 
@@ -60,7 +61,7 @@ statistics, and some convolutions are stored transposed) and needs conversion fi
 
 ## Evaluation
 
-Scored by the shared task scorer `depth.stereo.v1` (EPE, D1, bad-1px, bad-3px over the valid pixels).
+Scored by the shared task scorer `depth.stereo.v1` (EPE, D1, bad-1px, bad-2px, bad-3px over the valid pixels).
 
 ## Provenance and license
 
