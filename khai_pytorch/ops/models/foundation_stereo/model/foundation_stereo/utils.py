@@ -912,26 +912,12 @@ def build_concat_volume(refimg_feature, targetimg_feature, maxdisp):
                       `refimg_fea[b, :, h, w]` and `volume[b, C:, d, h, w]`
                       contains `targetimg_fea[b, :, h, w-d]`.
     """
-    B, C, H, W = refimg_feature.shape
-
-    # Initialize an empty volume to store the concatenated features.
-    # The channel dimension is 2 * C because we are concatenating two C-channel feature maps.
-    volume = refimg_feature.new_zeros([B, 2 * C, maxdisp, H, W])
-
-    # Iterate through each possible disparity value
-    for i in range(maxdisp):
-        if i > 0:
-            # For non-zero disparities, fill the first half of channels with
-            # reference features and the second half with shifted target features.
-            volume[:, :C, i, :, :] = refimg_feature[:, :, :, :]
-            volume[:, C:, i, :, i:] = targetimg_feature[:, :, :, :-i]
-        else:
-            # For disparity 0, fill with reference and unshifted target features.
-            volume[:, :C, i, :, :] = refimg_feature
-            volume[:, C:, i, :, :] = targetimg_feature
-
-    volume = volume.contiguous()  # Ensure the tensor is contiguous in memory
-    return volume
+    width = refimg_feature.shape[-1]
+    # Shifted copies, not a volume filled in place: in ONNX every in-place write becomes a ScatterND with nodes that
+    # build its indices, and TensorRT runs those instead of a copy (measured on Fast-FoundationStereo on a Thor).
+    shifted = torch.stack([F.pad(targetimg_feature, (i, 0))[..., :width] for i in range(maxdisp)], dim=2)
+    reference = refimg_feature.unsqueeze(2).expand(-1, -1, maxdisp, -1, -1)
+    return torch.cat((reference, shifted), dim=1)
 
 
 def correlation(feature1, feature2):
