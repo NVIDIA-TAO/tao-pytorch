@@ -2,7 +2,7 @@
 
 The PyTorch part of the KHAI model gear: its ops (the `model` stack plug-in of the operation
 container — packs, trainers, objectives, methods and the built-in model packs). The model gear's
-steps and decisions are khai's own: the step cards and the workflow file in `khai/skills/model-*/`,
+steps and decisions are khai's own: the step cards and the workflow file in `khai/skills/model-gear/`,
 and `khai.harness.cv.model`, in tao-khai. The model
 configurations that khai does not have itself (dinov3, foundationpose, segformer, oneformer,
 mask-grounding-dino, siglip2) and their catalog entries live in `config/`. The image brings them:

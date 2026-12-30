@@ -6,7 +6,7 @@ Own the PyTorch part of the CV model gear's ops: the `khai.stacks` ops plug-in `
 packs, trainers, objectives, methods and built-in models) and `khai_pytorch.config` (the model
 configurations and catalog entries that khai does not have itself: it has only siglip2-pas. The plug-in
 brings them to the image, and a host asks the image: `khai-op describe`). The model gear's steps and
-decisions are khai's (tao-khai `khai/skills/model-*/`); change them there. This folder
+decisions are khai's (tao-khai `khai/skills/model-gear/*/`); change them there. This folder
 is both the project root (the `khai-pytorch` distribution) and the import package `khai_pytorch`;
 TAO's code (`nvidia_tao_pytorch/`, its tests, docker, docs and root files) is untouched and nothing
 here imports `nvidia_tao_*`. Shared contracts live in tao-core's `khai.core.cv`; the runner

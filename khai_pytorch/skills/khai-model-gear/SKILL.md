@@ -13,11 +13,11 @@ made of such steps:
 | What | Where (tao-core) |
 |---|---|
 | What the gear does, and its ready workflow file | `khai/skills/model-gear/` |
-| Each step: its card (`skill.yaml`) and its text (`SKILL.md`) | `khai/skills/model-*/` |
-| The rules that decide in the host (the next precision, the calibration data, whether a copy is good enough) | `khai/skills/model-ladder/scripts/`, `khai/skills/model-gear/gear.py` |
+| Each step: its card (`skill.yaml`) and its text (`SKILL.md`) | `khai/skills/model-gear/*/` |
+| The rules that decide in the host (the next precision, the calibration data, whether a copy is good enough) | `khai/skills/model-gear/ladder/scripts/`, `khai/skills/model-gear/gear.py` |
 | When a plan runs this gear | `khai/skills/next-gear/` |
 
-Change a rule or the order of the steps there, not here. The steps `model-compile` and `model-measure` start ops of
+Change a rule or the order of the steps there, not here. The steps `model-gear/compile` and `model-gear/measure` start ops of
 the deploy container (tao-deploy, `khai_deploy`).
 
 ## The ops
@@ -27,8 +27,8 @@ one. `tests/gear/test_ops_yaml.py` keeps it equal to the cards.
 
 | Op | What it does | Started by |
 |---|---|---|
-| `quantize` | Makes a quantized checkpoint (ModelOpt fake quantization) from a checkpoint: `ptq_fp16`, or `ptq_int8` with calibration data. | `model-quantize` |
-| `export` | Writes a checkpoint, quantized or not, as ONNX graphs with `export.json` (`khai.export.v1`). | `model-export` |
+| `quantize` | Makes a quantized checkpoint (ModelOpt fake quantization) from a checkpoint: `ptq_fp16`, or `ptq_int8` with calibration data. | `model-gear/quantize` |
+| `export` | Writes a checkpoint, quantized or not, as ONNX graphs with `export.json` (`khai.export.v1`). | `model-gear/export` |
 | `distill` | Distills a teacher into students. | no step now, not built |
 
 ## Not built yet

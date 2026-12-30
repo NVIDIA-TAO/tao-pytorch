@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 """ops.yaml's entries check out against the code: the schema, the component ids the catalog and
-JOB_COMPONENTS know, the operation each component runs as, KHAI's step cards (``khai/skills/*/skill.yaml``:
+JOB_COMPONENTS know, the operation each component runs as, KHAI's step cards (``khai/skills/*/*/skill.yaml``:
 which of them start the operation, and what they send), and — when khai.op is importable — the describe
 tables."""
 import importlib.util
