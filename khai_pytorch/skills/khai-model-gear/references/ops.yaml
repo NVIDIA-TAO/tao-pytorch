@@ -11,21 +11,22 @@ ops:
     outputs: [students, student]
     methods: [logit_kd]                      # registered skeleton: the Job fails with not_implemented
   - name: quantize
-    summary: Quantize the chosen student to a precision, calibrating on a dataset role.
+    summary: Give each layer of an export's ONNX graphs, or of a checkpoint, a precision.
     stack: model
     started_by: [model-gear/quantize]
     components: [student.quantize]
-    inputs: [schema_version, model, student, precision, calibration]
-    outputs: [student]
+    # khai.core's QuantizeRequest: the step card sends exported and samples. A request for a checkpoint has
+    # checkpoint, precision, calibration and calibration_role instead.
+    inputs: [schema_version, model, pack, config, exported, graphs, samples, checkpoint, precision, calibration,
+             calibration_role]
+    outputs: [exported, checkpoint, precision, method, calibration, provenance]
     # ptq gives each layer a precision (params precision, layers: fp32, fp16, int8 or fp8); qkd is a registered
-    # skeleton. The worker reads khai.core's QuantizeRequest (model, pack, config, checkpoint, calibration,
-    # calibration_role; or, for an export's ONNX graphs, exported, graphs and samples): the step builder still sends
-    # the older keys above until the fit ladder is built. Also a command: khai-op quantize --exported ... --output ...
+    # skeleton. Also a command: khai-op quantize --exported ... --output ...
     methods: [ptq, qkd]
   - name: edit_graph
     summary: Change the ONNX graphs of an export with a script, e.g. to put TensorRT plugin nodes in.
     stack: model
-    started_by: []                            # no step: a Job of its own, or khai-op edit_graph
+    started_by: [model-gear/edit-graph]       # also a command: khai-op edit_graph --exported ... --script ...
     components: [student.edit-graph]
     inputs: [schema_version, model, exported, graphs, script, arguments, new_interface, samples, config]
     outputs: [exported, graphs, samples, log, provenance]

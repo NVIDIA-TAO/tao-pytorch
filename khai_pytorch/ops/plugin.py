@@ -1,9 +1,9 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 """The model stack's plug-in: predict/evaluate/train/infer/export flows, the method-backed components (distill,
-quantize, edit_graph, measure, and generate: the synthetic method, ``zimage_t2i_v2``, which needs torch for its person detector),
-the pack script commands and the built-in packs under ``models``, with the configurations of those that khai does
-not have itself (``CONFIG``). ``khai-op describe`` tells a host about every one of them."""
+quantize, edit_graph, measure, and generate: the synthetic method, ``zimage_t2i_v2``, which needs torch for its person
+detector), the pack script commands and the built-in packs under ``models``, with the configurations of those that khai
+does not have itself (``CONFIG``). ``khai-op describe`` tells a host about every one of them."""
 
 from functools import partial
 from pathlib import Path
