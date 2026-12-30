@@ -138,8 +138,9 @@ class ImageCheckTests(unittest.TestCase):
         completed = self.khai_op("describe")
         self.assertEqual(completed.returncode, Exit.SUCCEEDED, completed.stderr)
         capabilities = Describe.parse(json.loads(completed.stdout)).capabilities
-        self.assertEqual(capabilities["models"], ["dinov3", "foundationpose", "mask-grounding-dino", "oneformer",
-                                                  "segformer", "siglip2", "siglip2-pas"])
+        self.assertEqual(capabilities["models"], ["dinov3", "fast-foundation-stereo", "foundation-stereo", "foundationpose",
+                                                  "mask-grounding-dino", "oneformer", "segformer", "siglip2",
+                                                  "siglip2-pas"])
         self.assertEqual(sorted(capabilities[MANIFESTS]), capabilities["models"])
         for model, manifest in capabilities[MANIFESTS].items():
             with self.subTest(model=model):
