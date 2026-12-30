@@ -2,7 +2,7 @@
 
 For model and task contributors. A **pack** is one model family: a folder under `khai_pytorch/ops/models/` with its code and a `ModelPack` that builds the model and names its component subclasses. Everything else is shared: one flow per operation, one evaluation per task, and the `khai-op` command. Where packs sit in the repository: [components](components.md).
 
-Built-in packs: `mask_grounding_dino` (`segmentation.referring.v1`), `segformer` and `oneformer` (`segmentation.semantic.v1`), `siglip2`, `siglip2-pas` and `dinov3` (`embedding.retrieval.v1`). `models/backbones/` holds shared backbones; `models/_template/` is the starting point for a new pack and is never discovered.
+Built-in packs: `mask_grounding_dino` (`segmentation.referring.v1`), `segformer` and `oneformer` (`segmentation.semantic.v1`), `siglip2`, `siglip2-pas` and `dinov3` (`embedding.retrieval.v1`), `foundation-stereo` and `fast-foundation-stereo` (`depth.stereo.v1`). `models/backbones/` holds shared backbones; `models/_template/` is the starting point for a new pack and is never discovered.
 
 The [FoundationPose v1 pack](../ops/models/foundationpose/README.md) supports RGB-D fine-tuning and unscored pose inference on BOP scenes. Use `khai-op train` or `khai-op infer` with `--pack khai_pytorch/ops/models/foundationpose`.
 

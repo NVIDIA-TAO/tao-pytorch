@@ -8,7 +8,7 @@ from khai.core.cv.config.models import loader
 from khai.core.cv.schema.packs import ModelMetadata
 from khai_pytorch.config.models.siglip2 import default_config as image_config
 
-MODELS = ["dinov3", "foundationpose", "mask-grounding-dino", "oneformer", "segformer", "siglip2", "siglip2-pas"]
+MODELS = ["dinov3", "fast-foundation-stereo", "foundation-stereo", "foundationpose", "mask-grounding-dino", "oneformer", "segformer", "siglip2", "siglip2-pas"]
 
 
 def test_catalog_contains_metadata_without_runtime_recipes(catalog_models):

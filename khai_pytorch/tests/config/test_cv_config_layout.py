@@ -13,6 +13,8 @@ from khai.core.cv.config import load_model
 from khai.core.cv.config.models import loader
 from khai_pytorch.config.common import common_config
 
+INFERENCE_ONLY = {"foundation-stereo", "fast-foundation-stereo"}
+
 
 @pytest.mark.parametrize(
     "model_id,seed",
@@ -64,6 +66,8 @@ def test_model_package_classes_carry_the_model_prefix():
     """Every class defined in a model package (except ExperimentConfig) starts with the model prefix."""
     prefixes = {
         "dinov3": "DINOv3",
+        "fast_foundation_stereo": "FastFoundationStereo",
+        "foundation_stereo": "FoundationStereo",
         "foundationpose": "FoundationPose",
         "mask_grounding_dino": "MaskGroundingDino",
         "oneformer": "OneFormer",
@@ -96,6 +100,10 @@ def test_model_packages_follow_the_role_layout():
         package = Path(module.__file__).parent
         files = {entry.name for entry in package.iterdir() if entry.is_file()}
         required = expected | ({"mining.py"} if model_id == "siglip2" else set())
+        if model_id in INFERENCE_ONLY:  # no dataset/train recipes until training is built
+            required -= {"dataset.py", "train.py"}
+        if model_id == "fast-foundation-stereo":  # reuses foundation-stereo's export config
+            required -= {"deploy.py"}
         assert files == required, f"{model_id}: {sorted(files ^ required)}"
 
 
@@ -104,6 +112,8 @@ def test_discovered_models_cover_the_catalog(catalog_models):
     assert sorted(loader._configurations()) == sorted(metadata["id"] for metadata in catalog_models.values())
     assert set(loader._configurations()) == {
         "dinov3",
+        "fast-foundation-stereo",
+        "foundation-stereo",
         "foundationpose",
         "mask-grounding-dino",
         "oneformer",

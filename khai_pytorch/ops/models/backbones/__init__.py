@@ -7,6 +7,8 @@
     mit.py                   Mix Transformer mit_b0..mit_b5          segformer
     dino_v3.py               DINOv3 ViT (timm)                       dinov3
     siglip2.py               SigLIP2 vision tower (Hugging Face)     siglip2
+    depth_anything_v2/       Depth Anything V2 (DINOv2 ViT + DPT)    foundation_stereo
+    edgenext.py              EdgeNeXt encoder (stem, stages)         foundation_stereo
 
 Networks only: packs keep their model-specific adapters and load their own weights. Not a pack (no
 manifest), so ``discover()`` skips it; bindings hash it with the pack through
