@@ -34,6 +34,7 @@ DISTRIBUTED_LOG = "distributed.log"
 POLL_S = 0.25             # how often the supervisor relays progress and checks the Job
 STOP_GRACE_S = 10         # SIGTERM to SIGKILL
 TRAIN_PHASE = "train"
+LOCAL_ADDRESS = "127.0.0.1"   # every rank runs in this container
 
 
 def _signal_group(process: subprocess.Popen, sig: signal.Signals) -> None:
@@ -53,8 +54,13 @@ def read_relay(path: Path) -> Update | None:
 
 
 def command(pack: Any, directory: Path, processes: int) -> list[str]:
-    """The torchrun command line of one run of ``processes`` local ranks."""
-    return [sys.executable, "-m", "torch.distributed.run", "--standalone", "--nproc_per_node", str(processes),
+    """The torchrun command line of one run of ``processes`` local ranks.
+
+    The ranks meet at ``LOCAL_ADDRESS``. Without it torchrun takes the host's name, which a container without a
+    network cannot resolve: the ranks would then wait for each other for ever.
+    """
+    return [sys.executable, "-m", "torch.distributed.run", "--standalone", "--local-addr", LOCAL_ADDRESS,
+            "--nproc_per_node", str(processes),
             "-m", RANK_MODULE, "--pack", str(Path(pack.pack_dir).resolve()), "--config", str(directory / "config.json"),
             "--job", str(directory / "job.json"), "--checkpoint", str(Path(pack.checkpoint).resolve()),
             "--relay", str(directory / "progress.json")]

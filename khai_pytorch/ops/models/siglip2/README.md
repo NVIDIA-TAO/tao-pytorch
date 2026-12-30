@@ -23,7 +23,7 @@ Prompt config comes from core; retrieval-only hybrid mining skips prompt scoring
 Selection metadata lives in this repo's `config/models/*/catalog.yaml`. Python
 defaults, field descriptions, validation schemas and YAML recipes live in
 [`config/models/siglip2/`](../../../config/models/siglip2/)
-(not published; siglip2-pas's live in tao-khai's `khai/core/cv/config/models/siglip2_pas/`),
+(this image brings it; siglip2-pas's live in tao-khai's `khai/core/cv/config/models/siglip2_pas/`),
 inheriting `config/common/common_config.py`. The worker
 consumes resolved dictionaries; it defines no competing settings classes or
 release list. The worker loader applies schema defaults inside supplied dataset
@@ -120,8 +120,7 @@ python -m khai_pytorch.ops.models.siglip2.scripts.experiment inference   --model
 ```
 
 `siglip2-pas` (the default) is khai's built-in model. `--model siglip2` selects the base SigLIP2
-defaults through the same entry point, but only where its configuration is declared (this
-repository's tests): base siglip2 is not a khai model until its configuration moves to khai.
+defaults through the same entry point: this image brings its configuration.
 Standalone commands write local artifacts; they do not introduce new host-side
 DEFT task or model-gear contracts.
 

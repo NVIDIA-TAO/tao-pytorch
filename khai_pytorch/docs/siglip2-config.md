@@ -3,15 +3,15 @@
 SigLIP2 and SigLIP2/PAS have separate catalog entries. Both use the
 catalog/config layout: catalog YAML describes selection
 facts, while Python configuration sections and a YAML recipe define execution.
-siglip2-pas is khai's built-in model (the one model khai supports); siglip2's
-configuration stays here and is not published — see `model-configuration.md` for the
-layout and tao-khai's `khai/docs/core/cv-configuration.md` for the mechanism. khai
+siglip2-pas is khai's built-in model; siglip2's configuration stays here and comes with
+the PyTorch image — see `model-configuration.md` for the
+layout and tao-khai's `docs/core/cv-configuration.md` for the mechanism. khai
 holds a copy of it in the same layout (`khai/core/cv/config/models/siglip2/`, with its
 catalog entry and recipe), which khai does not enable.
 
 | Model ID | Metadata | Configuration |
 | --- | --- | --- |
-| `siglip2` | `khai_pytorch/config/models/siglip2/catalog.yaml` (not published) | `khai_pytorch/config/models/siglip2` |
+| `siglip2` | `khai_pytorch/config/models/siglip2/catalog.yaml` | `khai_pytorch/config/models/siglip2` |
 | `siglip2-pas` | tao-khai `khai/core/cv/config/models/siglip2_pas/catalog.yaml` | tao-khai `khai/core/cv/config/models/siglip2_pas` |
 
 `siglip2/default_config.py` defines typed experiment sections inherited from

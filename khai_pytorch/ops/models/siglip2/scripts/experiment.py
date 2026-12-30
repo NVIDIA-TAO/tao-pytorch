@@ -35,8 +35,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     """Load inherited defaults/YAML and execute one operation."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("operation", choices=["train", "evaluate", "inference", "export", "gen_trt_engine"])
-    # siglip2-pas is khai's built-in model; base siglip2 resolves only where its configuration is
-    # declared (this repository's tests), until it moves to khai.
+    # siglip2-pas is khai's built-in model; this image's plug-in brings base siglip2
     parser.add_argument("--model", choices=["siglip2-pas", "siglip2"], default="siglip2-pas")
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--checkpoint", type=Path)

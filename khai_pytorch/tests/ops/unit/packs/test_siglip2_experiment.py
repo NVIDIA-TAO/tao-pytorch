@@ -175,16 +175,9 @@ def test_lora_training_checkpoint_merges_and_reloads(staged_model, tmp_path):
 
 
 @pytest.mark.integration
-def test_two_cpu_ranks_train_uneven_global_batch(staged_model, tmp_path, monkeypatch):
-    """The real torchrun entry point completes Gloo training and publishes one portable checkpoint."""
-    command, declared = launch_script.command, Path(__file__).resolve().parents[2] / 'declared.py'
-
-    def declared_ranks(*args):  # base siglip2 is not built into khai: the ranks declare this repository's models
-        line = command(*args)
-        line[line.index(launch_script.RANK_MODULE) - 1] = str(declared)   # in place of -m
-        return line
-
-    monkeypatch.setattr(launch_script, 'command', declared_ranks)
+def test_two_cpu_ranks_train_uneven_global_batch(staged_model, tmp_path):
+    """The real torchrun entry point completes Gloo training and publishes one portable checkpoint. The ranks know
+    base siglip2, which khai does not have itself, from the stack's plug-in."""
     config = experiment_config(staged_model)
     config['train'].update(num_gpus=2, gpu_ids=[0, 1], num_epochs=1)
     rows = []
@@ -391,8 +384,9 @@ def test_distributed_loss_gradients_match_single_process(tmp_path):
     """Real uneven DDP batches agree with independent full-batch/weighted-local derivatives."""
     result_path = tmp_path / 'gradient-cases.json'
     script = Path(__file__).resolve().parents[2] / 'siglip2_distributed.py'
-    result = subprocess.run([sys.executable, '-m', 'torch.distributed.run', '--standalone', '--nproc_per_node=2',
-                             str(script), str(result_path)], capture_output=True, text=True, timeout=120, check=False)
+    result = subprocess.run([sys.executable, '-m', 'torch.distributed.run', '--standalone',
+                             '--local-addr', '127.0.0.1', '--nproc_per_node=2', str(script), str(result_path)],
+                            capture_output=True, text=True, timeout=120, check=False)
     assert result.returncode == 0, result.stdout + result.stderr
     assert len(json.loads(result_path.read_text())) == 8
 

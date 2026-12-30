@@ -1,29 +1,29 @@
-# The ops this rules package starts as Jobs. tests/gear/test_ops_yaml.py checks it against the builders and
-# against `khai-op describe`. search_student and keep_pareto decide in-process and start no Job; fit is not built.
+# The model gear's ops in this image. `started_by` names KHAI's step cards (khai/skills/<skill>/skill.yaml) that
+# start an op; an empty list means that no step of KHAI starts it now. tests/gear/test_ops_yaml.py checks this
+# file against the cards and against `khai-op describe`.
 ops:
   - name: distill
     summary: Distill the teacher into the students (short) or the chosen student (full).
     stack: model
-    started_by: [distill]
+    started_by: []
     components: [student.distill]
     inputs: [schema_version, model, teacher, students, student, mode, qkd, pool, trained, validation, epochs]
-    outputs: [students, student]             # the slot named by the step's `of` option
+    outputs: [students, student]
     methods: [logit_kd]                      # registered skeleton: the Job fails with not_implemented
   - name: quantize
     summary: Quantize the chosen student to a precision, calibrating on a dataset role.
     stack: model
-    started_by: [quantize]
+    started_by: [model-gear/quantize]
     components: [student.quantize]
-    inputs: [schema_version, model, student, precision, calibration]
-    outputs: [student]
+    # khai.core's QuantizeRequest: the step card sends the last four, KHAI adds the model, its pack and its config.
+    inputs: [schema_version, model, pack, config, checkpoint, precision, calibration, calibration_role]
+    outputs: [checkpoint]
     # ptq_fp16 / ptq_int8 run (ModelOpt); mixed_precision runs when given keep_fp16; qkd is a registered skeleton.
-    # The worker reads khai.core's QuantizeRequest (model, pack, config, checkpoint, precision, calibration,
-    # calibration_role): the step builder still sends the older keys above until the fit ladder is built.
     methods: [mixed_precision, ptq_fp16, ptq_int8, qkd]
   - name: export
     summary: Export a checkpoint (quantized or not) as ONNX graphs with export.json (khai.export.v1).
     stack: model
-    started_by: [export]
+    started_by: [model-gear/export]
     components: [export.<model>]               # the bound model's operation (packs that declare export)
     inputs: [schema_version, checkpoint]
     outputs: [metadata, files, provenance]
